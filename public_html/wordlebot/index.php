@@ -25,9 +25,15 @@ try{
     }
     if(($i['data']['name']??'')==='wordlescore'&&($i['data']['id']??'')!==$state['publicScoreId'])$i['data']['name']='wordlescorep';
     $reply=respondWordle($i,$cfg,$state);
-    if($i['type']===2&&in_array($i['data']['name']??'',['wordlescore','wordlescorep'],true)&&is_file($dir.'/scorecard.php')){
+    $visual=$reply['visual']??null;
+    unset($reply['visual']);
+    $action=$i['data']['custom_id']??'';
+    if($i['type']===3&&(($i['message']['flags']??0)&64)&&preg_match('/^(calendar|history):/',$action)){
+        $reply['type']=7;unset($reply['data']['flags']);$reply['data']['attachments']=[];
+    }
+    if(($visual||($i['type']===2&&in_array($i['data']['name']??'',['wordlescore','wordlescorep'],true)))&&is_file($dir.'/scorecard.php')){
         require_once $dir.'/scorecard.php';
-        $reply=sendScoreCopy($reply,$i,$state,$cfg);
+        $reply=sendScoreCopy($reply,$i,$state,$cfg,$visual);
     }
     echo json_encode($reply,JSON_THROW_ON_ERROR);
 }catch(Throwable $e){http_response_code(500);}

@@ -32,7 +32,7 @@ dashboardTick($s,$api,$base,$save,$cfg,$time+60);
 checkScore(array_column($sent,0)===['POST','PUT']&&stats($s['games'])[0]===[2,1,1,0]);
 $payload=$sent[0][2];
 checkScore($payload['flags']===4096&&$payload['allowed_mentions']['parse']===[]&&$payload['enforce_nonce']);
-checkScore(getimagesizefromstring($payload['_png'])[0]===860&&count($payload['components'][0]['components'])===3);
+checkScore(getimagesizefromstring($payload['_png'])[0]===860&&count($payload['components'][0]['components'])===5);
 checkScore(outcome(['X','X'])===3&&outcome(['-','X'])===3);
 foreach(commands() as $cmd=>$label){
     $reply=respondWordle(['channel_id'=>'c','guild_id'=>'s','data'=>['name'=>$cmd]],$cfg,$s);
@@ -76,7 +76,7 @@ checkScore($lost['dashboard']['id']==='14'&&count($sent)===12);
 echo "Scoring, commands, buttons, image, refresh, pin failure, retry and DST tests passed.\n";
 $registered=[];$writes=[];
 foreach(commands() as $name=>$description){
-    if($name!=='wordlehelp')$registered[]=compact('name','description')+['type'=>1];
+    if($name!=='wordlehelp')$registered[]=compact('name','description')+['type'=>1,'options'=>scoreOptions($name)];
 }
 $register=function($method,$route,$body=null)use(&$registered,&$writes){
     if($method==='GET')return $registered;
@@ -99,3 +99,50 @@ registerCommands($migrate,$cfg);
 registerCommands($migrate,$cfg);
 checkScore(array_column($old,'name')===['wordlescorep','wordlescore']);
 echo "Existing command migration passed.\n";
+// Synthetic games only. Never depend on private configuration or imported results.
+$history=['games'=>[]];
+foreach([['3','4'],['2','-'],['4','3'],['X','5'],['3','3'],['4','3']] as $i=>$pair)
+    recordGame($history,2000+$i,$pair,'source');
+$v=rivalry($history['games']);
+checkScore($v['head']===[1,3,1,0]&&$v['maxLead']===[2,1]&&$v['comeback']===[0,2]&&$v['lastSwitch']===2005);
+trackNewResults($history,2005,$cfg);
+checkScore(empty($history['notices']));
+trackNewResults($history,2000,$cfg);
+checkScore(str_contains($history['notices']['game-2005']['description'],'3–2'));
+checkScore(str_contains($history['notices']['game-2001']['description'],'record'));
+checkScore(str_contains($history['notices']['game-2003']['description'],'Level on wins'));
+$delivered=[];
+deliverNotices($history,function($method,$route,$data)use(&$delivered){$delivered[]=$data;},$base,$save);
+checkScore(count($delivered)===2&&$delivered[0]['flags']===4096&&$delivered[0]['allowed_mentions']['parse']===[]);
+checkScore(count($history['notices'])===1);
+recordGame($history,2008,['1','X'],'source');
+trackNewResults($history,2005,$cfg);
+checkScore($history['gaps']===['#2006–#2007']&&isset($history['notices']['gap-2008']));
+$missing=puzzleHistory($history,$cfg,2007);
+checkScore($missing['data']['flags']===64&&$missing['data']['components'][0]['components'][0]['custom_id']==='history:2005');
+checkScore(str_contains(scoreHealth($history,time())['data']['embeds'][0]['description'],'#2006'));
+checkScore(puzzleDate(1893)->format('Y-m-d')==='2026-08-25');
+$yearDays=0;
+for($q=0;$q<4;$q++){
+    $cal=calendarReport($history,$cfg,2024,$q,$time);
+    checkScore($cal['data']['flags']===64&&count($cal['data']['components'][0]['components'])===4);
+    foreach($cal['visual']['months'] as $m)$yearDays+=count($m['days']);
+    checkScore(getimagesizefromstring(scoreImage($history,$cfg,$cal['visual']))[0]===860);
+}
+checkScore($yearDays===366);
+checkScore(getimagesizefromstring(scoreImage($history,$cfg,['kind'=>'chart']))[1]===802);
+$monthly=['games'=>[]];
+$end=puzzleOn(easternWordle($at('2026-12-31 12:00')));
+recordGame($monthly,$end-1,['3','4'],'test');
+queueChampions($monthly,$at('2026-12-30 19:00'),$cfg);
+queueChampions($monthly,$at('2027-01-01 15:00'),$cfg);
+checkScore(empty($monthly['notices']));
+recordGame($monthly,$end,['5','3'],'test');
+queueChampions($monthly,$at('2027-01-01 13:59'),$cfg);
+checkScore(empty($monthly['notices']));
+queueChampions($monthly,$at('2027-01-01 14:00'),$cfg);
+checkScore(str_contains($monthly['notices']['month-2026-12']['title'],'Tied on wins'));
+$monthly['notices']=[];
+queueChampions($monthly,$at('2027-01-01 14:01'),$cfg);
+checkScore(!$monthly['notices']);
+echo "Rivalry, announcements, gap detection, navigation, charts and monthly awards passed.\n";

@@ -21,12 +21,18 @@ function registerCommands($api,$cfg){
     }
     $pending=commands();
     foreach($existing as $name=>$command){
-        if(($pending[$name]??null)===$command['description']&&empty($command['options']))unset($pending[$name]);
+        $options=$command['options']??[];
+        foreach($options as &$option){
+            $option=array_intersect_key($option,array_flip(['name','type','description','required','min_value','max_value']));
+            if(empty($option['required']))unset($option['required']);
+        }
+        unset($option);
+        if(($pending[$name]??null)===$command['description']&&$options==scoreOptions($name))unset($pending[$name]);
     }
     if(!$pending)return true;
     // Limit new writes to one per minute. Re-check Discord after any partial failure.
     $name=array_key_first($pending);
-    $api('POST',$route,['type'=>1,'name'=>$name,'description'=>$pending[$name]]);
+    $api('POST',$route,['type'=>1,'name'=>$name,'description'=>$pending[$name],'options'=>scoreOptions($name)]);
     return count($pending)===1;
 }
 function retrySeconds($raw,$header){
@@ -104,6 +110,7 @@ function syncGames(&$s,$api,$base,$save,$cfg){
         }
         if(count($messages)>5000)throw new Exception('More than 5000 new messages. Catch up in smaller batches.');
     }while(!$done);
+    $old=array_key_last($s['games']);
     $recovered=null;
     foreach(array_reverse($messages) as $m){
         if(($m['author']['id']??null)===$cfg['app']&&($m['components'][0]['components'][0]['custom_id']??'')==='score:live:stats'
@@ -116,7 +123,8 @@ function syncGames(&$s,$api,$base,$save,$cfg){
     if(isset($s['posting'])&&$recovered&&$recovered!==($s['dashboard']['id']??null)){
         adoptBoard($s,$recovered,$s['posting']['version'],$s['posting']['date']);
     }
-    if($messages)$save($s);
+    if($old!==array_key_last($s['games'])||!isset($s['gaps']))trackNewResults($s,$old,$cfg);
+    if($messages||!empty($s['notices']))$save($s);
 }
 function adoptBoard(&$s,$id,$version,$date){
     $old=$s['dashboard']['id']??($s['dashboard']['old']??null);
@@ -134,7 +142,7 @@ function dashboardTick(&$s,$api,$base,$save,$cfg,$time){
     $local=(new DateTimeImmutable('@'.$time))->setTimezone(new DateTimeZone('America/New_York'));
     // The dashboard day starts at 2 PM, including on the initial deployment.
     $today=($local->format('H')<'14'?$local->modify('-1 day'):$local)->format('Y-m-d');
-    $version=hash('sha256',json_encode([$s['games'],$cfg['names'],1],JSON_THROW_ON_ERROR));
+    $version=hash('sha256',json_encode([$s['games'],$cfg['names'],2],JSON_THROW_ON_ERROR));
     $board=$s['dashboard']??[];
     $due=$local->format('H')==='14'&&($board['date']??'')!==$today&&!empty($board['pinned'])&&empty($board['old']);
     if(empty($board['id'])||$due||isset($s['posting'])){
@@ -196,7 +204,7 @@ function runScorekeeper(){
     $save=fn($state)=>saveJson($path,$state);
     if(!is_file($path))$save($s);
     if(!empty($cfg['live'])){
-        $hash=hash('sha256',json_encode([$cfg['app'],$cfg['server'],commands()]));
+        $hash=hash('sha256',json_encode([$cfg['app'],$cfg['server'],commands(),array_map('scoreOptions',array_keys(commands()))]));
         if(($s['commands']??'')!==$hash||empty($s['publicScoreId'])){
             if(registerCommands($api,$cfg)){
                 $guildCommands=$api('GET','/applications/'.$cfg['app'].'/guilds/'.$cfg['server'].'/commands');
@@ -205,12 +213,16 @@ function runScorekeeper(){
             }else echo "Registering commands in stages. ";
         }
         syncGames($s,$api,$base,$save,$cfg);
+        queueChampions($s,time(),$cfg);
+        $save($s);
+        deliverNotices($s,$api,$base,$save);
         dashboardTick($s,$api,$base,$save,$cfg,time());
         $backup=__DIR__.'/backups';
         if(!is_dir($backup))mkdir($backup,0700);
         $daily=$backup.'/'.gmdate('Y-m-d').'.json';
         if(!is_file($daily))saveJson($daily,$s);
         foreach(array_slice(array_reverse(glob($backup.'/????-??-??.json')),30) as $old)unlink($old);
+        $s['lastCheck']=time();$save($s);
     }
     [$w]=stats($s['games']);
     echo (empty($cfg['live'])?'Setup only. No Discord changes. ':'Live. ').count($s['games'])." games. Wins $w[0] / $w[1]. Draws $w[2]. Last puzzle #".array_key_last($s['games'])."\n";

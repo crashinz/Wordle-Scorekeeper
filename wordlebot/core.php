@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/reports.php';
 function readJson($path){
     return json_decode(file_get_contents($path),true,512,JSON_THROW_ON_ERROR);
 }
@@ -118,6 +119,8 @@ function scoreButtons($kind='copy'){
     $row=[];
     foreach(['stats'=>'Statistics','month'=>'This Month','records'=>'Records'] as $key=>$label)
         $row[]=['type'=>2,'style'=>2,'label'=>$label,'custom_id'=>"score:$kind:$key"];
+    $row[]=reportButton('Calendar',"score:$kind:calendar");
+    $row[]=reportButton('Rivalry',"score:$kind:rivalry");
     return [['type'=>1,'components'=>$row]];
 }
 function recordsCard($s,$cfg){
@@ -131,7 +134,11 @@ function recordsCard($s,$cfg){
     return ['title'=>'Wordle · Personal records','color'=>0x538D4E,'fields'=>$fields];
 }
 function commands(){
-    return ['wordlescore'=>'Public · Post a silent copy of the standings','wordlescorep'=>'Private · Show the standings only to you',
+    return ['wordlehealth'=>'Private · Check last refresh, dashboard, backups and missing games',
+        'wordlehistory'=>'Private · Browse games or find a puzzle by number',
+        'wordlecalendar'=>'Private · Numbered calendar by year and quarter',
+        'wordlerivalry'=>'Private · Head-to-head wins, biggest leads and comebacks',
+        'wordlescore'=>'Public · Post a silent copy of the standings','wordlescorep'=>'Private · Show the standings only to you',
         'wordlestats'=>'Private guess averages, distribution and win streaks','wordlemonth'=>'Private monthly leaderboard',
         'wordleyear'=>'Private yearly leaderboard','wordlehelp'=>'Private scoring rules and commands'];
 }
@@ -139,15 +146,27 @@ function respondWordle($i,$cfg,$s){
     $private=fn($text)=>['type'=>4,'data'=>['flags'=>64,'content'=>$text,'allowed_mentions'=>['parse'=>[]]]];
     if(($i['guild_id']??'')!==$cfg['server']||($i['channel_id']??'')!==$cfg['channel'])return $private('Use this command in the configured Wordle channel.');
     $cmd=$i['data']['name']??'';
+    $options=array_column($i['data']['options']??[],'value','name');
+    $now=time();$date=easternWordle($now);
     if(($i['type']??2)===3){
-        if(!preg_match('/^score:(?:copy|live):(stats|month|records)$/D',$i['data']['custom_id']??'',$match))return $private('Unknown button.');
+        $id=$i['data']['custom_id']??'';
+        if(preg_match('/^history:([1-9][0-9]{0,4})$/D',$id,$nav))return puzzleHistory($s,$cfg,(int)$nav[1]);
+        if(preg_match('/^calendar:([0-9]{4}):([0-3])$/D',$id,$nav))return calendarReport($s,$cfg,(int)$nav[1],(int)$nav[2],$now);
+        if(!preg_match('/^score:(?:copy|live):(stats|month|records|calendar|rivalry)$/D',$i['data']['custom_id']??'',$match))return $private('Unknown button.');
         $cmd='wordle'.$match[1];
         if($cmd==='wordlerecords')return ['type'=>4,'data'=>['flags'=>64,'embeds'=>[recordsCard($s,$cfg)],'allowed_mentions'=>['parse'=>[]]]];
     }
     if(!isset(commands()[$cmd]))return $private('Use /wordlescore for a public copy or /wordlescorep for a private one.');
+    if($cmd==='wordlehealth')return scoreHealth($s,$now);
+    if($cmd==='wordlehistory')return puzzleHistory($s,$cfg,$options['number']??null);
+    if($cmd==='wordlerivalry')return privateReport(rivalryCard($s,$cfg));
+    if($cmd==='wordlecalendar'){
+        $year=$options['year']??(int)$date->format('Y');
+        return calendarReport($s,$cfg,$year,$year===(int)$date->format('Y')?intdiv((int)$date->format('n')-1,3):0,$now);
+    }
     if($cmd==='wordlehelp'){
         $lines=['**Wordle Scorekeeper**','Lowest successful score wins. Solo solves count. Equal solves draw. No solves earn no wins.',
-            'The pinned board refreshes after recaps and moves to the bottom at 2 PM Eastern. All three buttons reply privately.',
+            'The pinned board refreshes after recaps and moves to the bottom at 2 PM Eastern. All five buttons reply privately.',
             'Last 5 games · Player initials show wins, = means draw, X means no solve.'];
         foreach(commands() as $name=>$desc)$lines[]='/'.$name.'  ·  '.$desc;
         return $private(implode("\n",$lines));
@@ -155,5 +174,7 @@ function respondWordle($i,$cfg,$s){
     $mode=match($cmd){'wordlemonth'=>'month','wordleyear'=>'year','wordlestats'=>'stats',default=>'all'};
     $out=['flags'=>$cmd==='wordlescore'?4096:64,'allowed_mentions'=>['parse'=>[]],'embeds'=>[board($s,$cfg,$mode)]];
     if($mode==='all')$out['components']=scoreButtons();
-    return ['type'=>4,'data'=>$out];
+    $reply=['type'=>4,'data'=>$out];
+    if($cmd==='wordlestats')$reply['visual']=['kind'=>'chart'];
+    return $reply;
 }

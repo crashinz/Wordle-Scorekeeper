@@ -1,11 +1,12 @@
 <?php
 // In-memory PNG renderer. Works without GD, system fonts or a public image directory.
-function scoreImage($s,$cfg){
+function scoreImage($s,$cfg,$visual=null){
     $games=$s['games'];$n=array_key_last($games);
     $scores=$games[$n]['scores'];$winner=outcome($scores);
     [$wins,,$run]=stats($games);
     $names=$cfg['names'];
-    $w=860;$h=786;
+    $kind=$visual['kind']??'board';
+    $w=860;$h=match($kind){'calendar'=>2160,'chart'=>802,default=>786};
     $base='191E21';$light='F6F8FA';$muted='B4C4C5';
     $inks=['FFCE72','87E5AE','CCD5DD','A0ABB4'];
     $rows=array_fill(0,$h,str_repeat(hex2bin($base),$w));
@@ -47,48 +48,103 @@ function scoreImage($s,$cfg){
             $x+=$step+$track;
         }
     };
-    $draw("WORDLE  #$n",40,61,24,$muted,'left',370,2);
-    $tag=$winner===2?'Draw':($winner===3?'No solve':($run[$winner]>1?$run[$winner].' wins in a row':'Daily win'));
-    $box(531,32,289,58,15,'253637');$draw($tag,675,60,24,$inks[$winner],'center',265);
-    $title=match($winner){2=>'Draw',3=>'No solve',default=>$names[$winner].' wins'};
-    $draw($title,40,137,52,$light,'left',547);
-    $details=[];
-    foreach($scores as $i=>$v)if($i!==$winner)$details[]=$names[$i].($v==='-'?' did not play':'  '.$v.'/6');
-    $draw(implode('   ·   ',$details),40,200,28,$muted,'left',550);
-    $mark=$winner===3?'X':$scores[min($winner,1)];
-    foreach([$mark,'/','6'] as $k=>$v){
-        $x=610+$k*73;
-        $box($x,119,65,73,10,$k===2?'337C52':'364047');
-        $draw($v,$x+33,154,36,$light,'center');
-    }
-    foreach([254,625] as $y)$box(40,$y,780,2,0,'374347');
-    $draw('ALL-TIME STANDINGS',40,314,24,$muted,'left',440,2);
-    $draw(count($games).' GAMES',820,314,24,$muted,'right',330,2);
-    foreach([300,560] as $x)$box($x,374,2,114,0,'374347');
-    foreach([0,2,1] as $pos=>$i){
-        $x=170+260*$pos;
-        $draw($wins[$i],$x,399,64,$i===2?$light:$inks[$i],'center',230);
-        $draw($i===2?'Draws':$names[$i],$x,468,28,$light,'center',238);
-    }
-    $delta=abs($wins[0]-$wins[1]);$leader=$wins[0]>$wins[1]?0:1;
-    $box(40,523,780,68,12,$delta?['362F24','21382F'][$leader]:'30383E');
-    $draw($delta?$names[$leader]." leads by $delta ".($delta===1?'win':'wins'):'Level on wins',430,555,28,$delta?$inks[$leader]:$light,'center',742);
-    $draw('LAST 5 GAMES',40,683,24,$muted,'left',355,2);
-    $draw('Oldest to newest',40,730,24,$muted);
-    $initials=array_map(fn($name)=>strtoupper(substr($name,0,1)),$names);
-    if($initials[0]===$initials[1])$initials=['1','2'];
-    foreach(array_reverse(array_slice($games,-5)) as $k=>$game){
-        $result=outcome($game['scores']);$x=758-$k*77;
-        $box($x,676,62,62,11,$inks[$result]);
-        $draw([$initials[0],$initials[1],'=','X'][$result],$x+31,706,28,$base,'center',59);
+    if($kind==='chart'){
+        $draw('GUESS DISTRIBUTION',40,57,36,$light);
+        $draw('ALL TIME',818,57,24,$muted,'right',200,2);
+        $draw($names[0],40,125,28,$inks[0],'left',350);
+        $draw($names[1],820,125,28,$inks[1],'right',350);
+        $dist=stats($games)[3];
+        $max=max(1,max($dist[0]),max($dist[1]));
+        foreach(range(1,7) as $k){
+            $y=204+($k-1)*80;
+            $draw($k===7?'X':$k,430,$y,28,$light,'center');
+            foreach([0,1] as $i){
+                $count=$dist[$i][$k];$len=(int)round(270*$count/$max);
+                $box($i?472:118,$y-18,270,36,8,'303A40');
+                if($len)$box($i?472:388-$len,$y-18,$len,36,min(8,intdiv($len,2)),$inks[$i]);
+                $draw($count,$i?820:40,$y,28,$inks[$i],$i?'right':'left',75);
+            }
+        }
+        $draw('Guesses per solve   ·   X = played without solving',430,756,24,$muted,'center');
+    }elseif($kind==='calendar'){
+        $top=0;
+        $draw($visual['year'].'   /   WORDLE',42,53,28,$light,'left',370,2);
+        $draw($names[0],595,53,24,$inks[0],'right',194);
+        $draw($names[1],815,53,24,$inks[1],'right',198);
+        $top=102;
+        foreach($visual['months'] as $month=>$data){
+            $box(40,$top,780,2,0,'354045');
+            $draw($month,44,$top+56,36,$light);
+            $counts=array_count_values($data['days']);
+            $draw(($counts[0]??0).'  /  '.($counts[1]??0).'  ·  '.($counts[2]??0).' draws',811,$top+56,24,$muted,'right',355);
+            foreach(['SU','MO','TU','WE','TH','FR','SA'] as $j=>$d)$draw($d,100+$j*110,$top+119,24,$muted,'center');
+            foreach($data['days'] as $d=>$status){
+                $i=$data['offset']+$d-1;$x=100+110*($i%7);$y=$top+186+85*intdiv($i,7);
+                if($visual['today']===$visual['year'].'-'.$month.'-'.$d)$box($x-53,$y-40,106,80,14,'65B8FF');
+                $box($x-48,$y-35,96,70,10,['FFCE72','87E5AE','CED6DC','AE4856','7358A9','30393E'][$status]);
+                $draw($d,$x,$y,36,$status<3?$base:($status===5?'A5AFB8':$light),'center');
+            }
+            $top+=170+85*(int)ceil(($data['offset']+count($data['days']))/7);
+        }
+        $rows=array_slice($rows,0,$top+8);$h=count($rows);
+    }else{
+        $draw("WORDLE  #$n",40,61,24,$muted,'left',370,2);
+        $tag=$winner===2?'Draw':($winner===3?'No solve':($run[$winner]>1?$run[$winner].' wins in a row':'Daily win'));
+        $box(531,32,289,58,15,'253637');$draw($tag,675,60,24,$inks[$winner],'center',265);
+        $title=match($winner){2=>'Draw',3=>'No solve',default=>$names[$winner].' wins'};
+        $draw($title,40,137,52,$light,'left',547);
+        $details=[];
+        foreach($scores as $i=>$v)if($i!==$winner)$details[]=$names[$i].($v==='-'?' did not play':'  '.$v.'/6');
+        $draw(implode('   ·   ',$details),40,200,28,$muted,'left',550);
+        $mark=$winner===3?'X':$scores[min($winner,1)];
+        foreach([$mark,'/','6'] as $k=>$v){
+            $x=610+$k*73;
+            $box($x,119,65,73,10,$k===2?'337C52':'364047');
+            $draw($v,$x+33,154,36,$light,'center');
+        }
+        foreach([254,625] as $y)$box(40,$y,780,2,0,'374347');
+        $rival=rivalry($games);
+        $level=$wins[0]===$wins[1];
+        $changed=$rival['lastSwitch']===$n;
+        $draw($level?'TIED FOR FIRST':($changed?'NEW LEADER':'ALL-TIME STANDINGS'),40,314,24,$muted,'left',440,2);
+        $draw(count($games).' GAMES',820,314,24,$muted,'right',330,2);
+        foreach([300,560] as $x)$box($x,374,2,114,0,'374347');
+        foreach([0,2,1] as $pos=>$i){
+            $x=170+260*$pos;
+            if(!$level&&$rival['lead']===$i){
+                // Gold three-point crown centered above the leading score.
+                for($line=0;$line<22;$line++){
+                    $span=3+intdiv($line,2);
+                    foreach([-19,0,19] as $dx){
+                        $at=$x+(int)round($dx*(1-$line/70));
+                        $box($at-intdiv($span,2),343+$line,$span,1,0,'FFCC59');
+                    }
+                }
+                $box($x-21,366,43,4,2,'FFCC59');
+            }
+            $draw($wins[$i],$x,407,64,$i===2?$light:$inks[$i],'center',230);
+            $draw($i===2?'Draws':$names[$i],$x,468,28,$light,'center',238);
+        }
+        $delta=abs($wins[0]-$wins[1]);$leader=$wins[0]>$wins[1]?0:1;
+        $box(40,523,780,68,12,$delta?['362F24','21382F'][$leader]:'30383E');
+        $draw($delta?$names[$leader].($changed?" takes the lead by $delta ":" leads by $delta ").($delta===1?'win':'wins'):'Neck and neck  ·  '.($wins[0]).' wins each',430,555,28,$delta?$inks[$leader]:$light,'center',742);
+        $draw('LAST 5 GAMES',40,683,24,$muted,'left',355,2);
+        $draw('Oldest to newest',40,730,24,$muted);
+        $initials=array_map(fn($name)=>strtoupper(substr($name,0,1)),$names);
+        if($initials[0]===$initials[1])$initials=['1','2'];
+        foreach(array_reverse(array_slice($games,-5)) as $k=>$game){
+            $result=outcome($game['scores']);$x=758-$k*77;
+            $box($x,676,62,62,11,$inks[$result]);
+            $draw([$initials[0],$initials[1],'=','X'][$result],$x+31,706,28,$base,'center',59);
+        }
     }
     $chunk=fn($tag,$data)=>pack('N',strlen($data)).$tag.$data.pack('N',crc32($tag.$data));
     return "\x89PNG\r\n\x1a\n".$chunk('IHDR',pack('NNCCCCC',$w,$h,8,2,0,0,0))
         .$chunk('IDAT',gzcompress("\0".implode("\0",$rows),4)).$chunk('IEND','');
 }
-function cardFiles($payload,$png){
+function cardFiles($payload,$png,$file='standings.png'){
     return ['payload_json'=>json_encode($payload,JSON_THROW_ON_ERROR),
-        'files[0]'=>new CURLStringFile($png,'standings.png','image/png')];
+        'files[0]'=>new CURLStringFile($png,$file,'image/png')];
 }
 function withImage($message,$s,$cfg){
     $embed=$message['embeds'][0];
@@ -98,14 +154,20 @@ function withImage($message,$s,$cfg){
     unset($message['embeds']);
     return $message;
 }
-function sendScoreCopy($reply,$i,$s,$cfg){
-    if(!isset($reply['data']['embeds'][0]['fields'])||empty($i['token']))return $reply;
+function sendScoreCopy($reply,$i,$s,$cfg,$visual=null){
+    if((!$visual&&!isset($reply['data']['embeds'][0]['fields']))||empty($i['token']))return $reply;
     try{
         $payload=$reply;
-        $payload['data']=withImage($payload['data'],$s,$cfg);
+        if($visual){
+            $file=$visual['kind'].'.png';
+            $embed=&$payload['data']['embeds'][0];
+            if($visual['kind']==='calendar')$embed['description']=$visual['legend'];
+            $embed['image']=['url'=>'attachment://'.$file];
+            $payload['data']['attachments']=[['id'=>0,'filename'=>$file,'description'=>$embed['title']]];
+        }else $payload['data']=withImage($payload['data'],$s,$cfg);
         $ch=curl_init('https://discord.com/api/v10/interactions/'.rawurlencode($i['id']).'/'.rawurlencode($i['token']).'/callback');
         curl_setopt_array($ch,[CURLOPT_RETURNTRANSFER=>true,CURLOPT_TIMEOUT_MS=>2200,CURLOPT_CONNECTTIMEOUT_MS=>1100,
-            CURLOPT_POSTFIELDS=>cardFiles($payload,scoreImage($s,$cfg))]);
+            CURLOPT_POSTFIELDS=>cardFiles($payload,scoreImage($s,$cfg,$visual),$file??'standings.png')]);
         curl_exec($ch);
         if(curl_getinfo($ch,CURLINFO_RESPONSE_CODE)===204){http_response_code(202);exit;}
     }catch(Throwable $e){}
