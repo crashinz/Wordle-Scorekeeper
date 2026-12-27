@@ -38,3 +38,17 @@ $messages[]=['id'=>'7','author'=>['id'=>'me'],'embeds'=>[board($s,$cfg)]];
 syncGames($s,$api,'test',fn()=>null,$cfg);
 checkScore(!$s['queue']&&count($sent)===3);
 echo "Scoring, commands, silent posts, duplicate protection and retry tests passed.\n";
+$registered=[];$writes=[];
+foreach(commands() as $name=>$description){
+    if($name!=='wordlehelp')$registered[]=compact('name','description')+['type'=>1];
+}
+$register=function($method,$route,$body=null)use(&$registered,&$writes){
+    if($method==='GET')return $registered;
+    $writes[]=$body['name'];$registered[]=$body;
+};
+checkScore(registerCommands($register,$cfg)&&$writes===['wordlehelp']);
+checkScore(registerCommands($register,$cfg)&&count($writes)===1);
+$registered=[];$writes=[];
+checkScore(!registerCommands($register,$cfg)&&count($writes)===1);
+checkScore(retrySeconds('{"retry_after":75.2}',null)===77&&retrySeconds('',100)===101);
+echo "Partial registration, unchanged commands, staging and cooldown tests passed.\n";

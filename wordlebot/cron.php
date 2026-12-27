@@ -1,12 +1,42 @@
 <?php
 if(PHP_SAPI!=='cli')exit;
 require_once __DIR__.'/core.php';
+function registerCommands($api,$cfg){
+    $route='/applications/'.$cfg['app'].'/guilds/'.$cfg['server'].'/commands';
+    $existing=[];
+    foreach($api('GET',$route) as $command){
+        if($command['type']===1)$existing[$command['name']]=$command;
+    }
+    $pending=commands();
+    foreach($existing as $name=>$command){
+        if(($pending[$name]??null)===$command['description']&&empty($command['options']))unset($pending[$name]);
+    }
+    if(!$pending)return true;
+    // Limit new writes to one per minute. Re-check Discord after any partial failure.
+    $name=array_key_first($pending);
+    $api('POST',$route,['type'=>1,'name'=>$name,'description'=>$pending[$name]]);
+    return count($pending)===1;
+}
+function retrySeconds($raw,$header){
+    $json=json_decode($raw,true);
+    return 1+(int)ceil(max(0,(float)($json['retry_after']??$header??60)));
+}
 function discordApi($cfg,$method,$route,$body=null){
+    $retry=null;
     $ch=curl_init('https://discord.com/api/v10'.$route);
-    curl_setopt_array($ch,[CURLOPT_CUSTOMREQUEST=>$method,CURLOPT_RETURNTRANSFER=>true,CURLOPT_TIMEOUT=>12,
+    curl_setopt_array($ch,[CURLOPT_CUSTOMREQUEST=>$method,CURLOPT_HEADERFUNCTION=>function($ch,$line)use(&$retry){
+        if(preg_match('/^retry-after:\s*([0-9.]+)/i',$line,$match))$retry=$match[1];
+        return strlen($line);
+    },CURLOPT_RETURNTRANSFER=>true,CURLOPT_TIMEOUT=>12,
         CURLOPT_CONNECTTIMEOUT=>5,CURLOPT_HTTPHEADER=>['Authorization: Bot '.$cfg['token'],'Content-Type: application/json']]);
     if($body!==null)curl_setopt($ch,CURLOPT_POSTFIELDS,json_encode($body,JSON_THROW_ON_ERROR));
     $raw=curl_exec($ch);$status=curl_getinfo($ch,CURLINFO_RESPONSE_CODE);
+    if($status===429){
+        $delay=retrySeconds($raw,$retry);
+        saveJson(__DIR__.'/cooldown.json',['until'=>time()+$delay]);
+        $step=str_ends_with($route,'/commands')?'command registration':($method==='POST'?'scoreboard delivery':'reading Discord');
+        throw new Exception("Discord rate limit during $step. Will retry automatically after $delay seconds.");
+    }
     if($status<200||$status>=300)throw new Exception("Discord HTTP $status. Check bot token, membership and channel permissions. Retry next minute.");
     return json_decode($raw,true,512,JSON_THROW_ON_ERROR);
 }
@@ -73,6 +103,11 @@ function syncGames(&$s,$api,$base,$save,$cfg){
 function runScorekeeper(){
     $path=__DIR__.'/state.json';$lock=fopen(__DIR__.'/job.lock','c');
     if(!$lock||!flock($lock,LOCK_EX|LOCK_NB))return;
+    $cooldown=__DIR__.'/cooldown.json';
+    if(is_file($cooldown)&&readJson($cooldown)['until']>time()){
+        echo "Discord rate limit. Waiting for the next allowed run.\n";
+        return;
+    }
     $cfg=require __DIR__.'/config.php';
     $api=fn($method,$route,$body=null)=>discordApi($cfg,$method,$route,$body);
     $base='/channels/'.$cfg['channel'].'/messages';
@@ -85,9 +120,9 @@ function runScorekeeper(){
     if(!empty($cfg['live'])){
         $hash=hash('sha256',json_encode([$cfg['app'],$cfg['server'],commands()]));
         if(($s['commands']??'')!==$hash){
-            foreach(commands() as $name=>$description)
-                $api('POST','/applications/'.$cfg['app'].'/guilds/'.$cfg['server'].'/commands',['type'=>1,'name'=>$name,'description'=>$description]);
-            $s['commands']=$hash;$save($s);
+            if(registerCommands($api,$cfg)){
+                $s['commands']=$hash;$save($s);
+            }else echo "Registering commands in stages. ";
         }
         syncGames($s,$api,$base,$save,$cfg);
         $backup=__DIR__.'/backups';
