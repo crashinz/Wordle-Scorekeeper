@@ -140,11 +140,13 @@ function dashboardBody($s,$cfg){
 }
 function dashboardTick(&$s,$api,$base,$save,$cfg,$time){
     $local=(new DateTimeImmutable('@'.$time))->setTimezone(new DateTimeZone('America/New_York'));
-    // The dashboard day starts at 2 PM, including on the initial deployment.
-    $today=($local->format('H')<'14'?$local->modify('-1 day'):$local)->format('Y-m-d');
+    $today=$local->format('Y-m-d');
     $version=hash('sha256',json_encode([$s['games'],$cfg['names'],2],JSON_THROW_ON_ERROR));
     $board=$s['dashboard']??[];
-    $due=$local->format('H')==='14'&&($board['date']??'')!==$today&&!empty($board['pinned'])&&empty($board['old']);
+    // Discord message IDs sort by creation time, including boards edited before this upgrade.
+    $source=(string)($s['games'][array_key_last($s['games'])]['source']??'');
+    $due=!empty($board['id']) && !empty($board['pinned']) && empty($board['old'])
+        && ctype_digit($source) && (int)$source>(int)$board['id'];
     if(empty($board['id'])||$due||isset($s['posting'])){
         $nonce=$s['posting']['nonce']??('ws-'.bin2hex(random_bytes(10)));
         $s['posting']=['nonce'=>$nonce,'version'=>$version,'date'=>$today];

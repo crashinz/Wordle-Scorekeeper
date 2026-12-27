@@ -166,7 +166,7 @@ function respondWordle($i,$cfg,$s){
     }
     if($cmd==='wordlehelp'){
         $lines=['**Wordle Scorekeeper**','Lowest successful score wins. Solo solves count. Equal solves draw. No solves earn no wins.',
-            'The pinned board refreshes after recaps and moves to the bottom at 2 PM Eastern. All five buttons reply privately.',
+            'The bot posts and pins a fresh board after each official recap. All five buttons reply privately.',
             'Last 5 games · Player initials show wins, = means draw, X means no solve.'];
         foreach(commands() as $name=>$desc)$lines[]='/'.$name.'  ·  '.$desc;
         return $private(implode("\n",$lines));

@@ -1,6 +1,6 @@
 # Wordle Scorekeeper
 
-Independent two-player Discord companion for a PHP host. A minute job checks the official Wordle app's daily recaps in one channel. New recaps update one pinned dashboard. At 2 PM Eastern the bot posts a silent replacement, pins it, then deletes its previous dashboard. Discord can announce the pin separately. An unread badge can still appear.
+Independent two-player Discord companion for a PHP host. A minute job checks the official Wordle app's daily recaps in one channel. After each official recap the bot posts a silent replacement, pins it, then deletes its previous dashboard. Discord can announce the pin separately. An unread badge can still appear.
 
 The lowest successful score wins. Solo solves count. Equal successful scores draw. Two failures or one solo failure earn no wins. The dashboard counts wins, draws and unsolved games separately. Missing games interrupt win streaks.
 
@@ -43,7 +43,7 @@ The monthly report starts with the month of installation. It goes out at or afte
 
 Grant Attach Files and Pin Messages in the Wordle channel. Upload private wordlebot/reports.php and wordlebot/scorecard.php first, public_html/wordlebot/index.php next, then private core.php and cron.php together. Keep all existing config, seed, backups and state. The private /wordlescore becomes /wordlescorep and the public /wordleboard becomes /wordlescore over two minute jobs with a third run to verify the new public command. The first run creates the dashboard. No earlier posts or on-demand copies are deleted.
 
-The scheduled replacement runs once during the 2 PM Eastern hour. If pinning is denied, the bot keeps the previous dashboard and retries the pin every five minutes. The generated image uses built-in text masks. build-card.py is only for maintainers regenerating them with Pillow and Windows fonts. Unsupported names fall back to a text embed.
+When the latest recorded recap is newer than the dashboard, the next check replaces the board once, even after downtime. If pinning is denied, the bot keeps the previous dashboard and retries the pin every five minutes. The generated image uses built-in text masks. build-card.py is only for maintainers regenerating them with Pillow and Windows fonts. Unsupported names fall back to a text embed.
 
 ## Operation and recovery
 
