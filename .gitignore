@@ -16,3 +16,9 @@
 !/build-card.py
 !/wordlebot/reports.php
 !/scorekeeper.png
+!/docs/
+!/docs/*.png
+!/docs/*.svg
+!/docs/preview.php
+!/docs/test-setup.ps1
+!/docs/legacy.md

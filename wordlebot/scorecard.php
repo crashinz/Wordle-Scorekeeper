@@ -2,10 +2,12 @@
 // In-memory PNG renderer. Works without GD, system fonts or a public image directory.
 function scoreImage($s,$cfg,$visual=null){
     $games=$s['games'];$n=array_key_last($games);
-    $scores=$games[$n]['scores'];$winner=outcome($scores);
-    [$wins,,$run]=stats($games);
-    $names=$cfg['names'];
     $kind=$visual['kind']??'board';
+    $names=$cfg['names'];
+    if($kind==='board'){
+        $scores=$games[$n]['scores'];$winner=outcome($scores);
+        [$wins,,$run]=stats($games);
+    }
     $w=860;$h=match($kind){'calendar'=>2160,'chart'=>802,default=>786};
     $base='191E21';$light='F6F8FA';$muted='B4C4C5';
     $inks=['FFCE72','87E5AE','CCD5DD','A0ABB4'];
@@ -69,14 +71,18 @@ function scoreImage($s,$cfg,$visual=null){
     }elseif($kind==='calendar'){
         $top=0;
         $draw($visual['year'].'   /   WORDLE',42,53,28,$light,'left',370,2);
+        if(count($names)>2){
+            $draw('Group wins',815,53,24,$inks[1],'right',350);
+        }else{
         $draw($names[0],595,53,24,$inks[0],'right',194);
         $draw($names[1],815,53,24,$inks[1],'right',198);
+        }
         $top=102;
         foreach($visual['months'] as $month=>$data){
             $box(40,$top,780,2,0,'354045');
             $draw($month,44,$top+56,36,$light);
             $counts=array_count_values($data['days']);
-            $draw(($counts[0]??0).'  /  '.($counts[1]??0).'  ·  '.($counts[2]??0).' draws',811,$top+56,24,$muted,'right',355);
+            $draw((count($names)>2?($counts[1]??0).' wins':($counts[0]??0).'  /  '.($counts[1]??0)).'  ·  '.($counts[2]??0).' draws',811,$top+56,24,$muted,'right',355);
             foreach(['SU','MO','TU','WE','TH','FR','SA'] as $j=>$d)$draw($d,100+$j*110,$top+119,24,$muted,'center');
             foreach($data['days'] as $d=>$status){
                 $i=$data['offset']+$d-1;$x=100+110*($i%7);$y=$top+186+85*intdiv($i,7);

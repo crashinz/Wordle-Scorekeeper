@@ -1,8 +1,91 @@
 # Wordle Scorekeeper
 
-Independent multiplayer Discord companion for a PHP host. A minute job checks the official Wordle app's daily recaps in one channel. After each official recap the bot posts a silent replacement, pins it, then deletes its previous dashboard. Discord can announce the pin separately. An unread badge can still appear.
+Track your Discord group's daily Wordle results on one pinned scoreboard. Each official recap triggers a silent replacement. Discord may announce the pin separately. Your Windows computer can stay off once your PHP host takes over.
 
-The lowest successful score wins. Solo solves count. A tie for the lowest successful score counts as one draw. A tie below first place does not affect the winner. If nobody solves, nobody wins. The dashboard counts wins, draws and unsolved games separately. Missing games interrupt win streaks.
+[Windows setup](#windows-setup) · [Manual setup](#manual-setup) · [Commands](#commands) · [Upgrades](#upgrades)
+
+## See it in action
+
+These are real bot renders from fictional players and generated results. Select any image to enlarge it.
+
+| Pinned dashboard | Private statistics |
+| :---: | :---: |
+| [![Mira leads Jasper by 14 wins after 73 sample games](docs/dashboard.png)](docs/dashboard.png) | [![Guess distribution for two fictional players](docs/guesses.png)](docs/guesses.png) |
+
+<details>
+<summary>See the numbered calendar for three months</summary>
+
+<img src="docs/calendar.png" width="460" alt="Fictional results from April through June, with a numbered tile for each day">
+
+</details>
+
+## Windows setup
+
+You need permission to add a bot to your Discord server, an English **daily results recap with at least two players**, and a web host with HTTPS, private file storage and a once-per-minute scheduled task. Use PHP 8.1+ (64-bit) with cURL, Sodium, JSON, ctype and zlib for both web and command-line PHP. Windows only prepares files. No local PHP or Node.js installation is needed.
+
+### 1. Create your Discord bot
+
+1. Open the [Discord Developer Portal](https://discord.com/developers/applications), select **New Application** and choose a name. Create a separate scorekeeper app. The official Wordle app stays in the channel.
+2. Under **Bot**, enable **Message Content Intent** and save. Use **Reset Token** on this new bot to get its token. Keep it private.
+3. Under **Installation**, choose **Guild Install** with the `bot` and `applications.commands` scopes. Grant **View Channel**, **Read Message History**, **Send Messages**, **Embed Links**, **Attach Files** and **Pin Messages**. Use the install link to add the bot to your server. Check that the Wordle channel allows those permissions.
+
+### 2. Run the wizard
+
+1. [Download the project](https://github.com/crashinz/Wordle-Scorekeeper/archive/refs/heads/main.zip), choose **Extract All**, then double-click **setup.cmd** in the extracted folder.
+2. Right-click the official results message in Discord and choose **Copy Message Link**. Paste it into the window. Choose the **most recent official results recap showing at least two players**. The bot automatically finds earlier games and catches up with newer ones.
+3. Enter the puzzle number printed on that recap's image, then paste your new bot token. Hidden input is normal. Press Enter.
+
+![Illustrated example showing a recap link and puzzle number 1454, separate from a 73-day streak](docs/recap.svg)
+
+The wizard reads three IDs from the link, looks up the [application ID and public key directly with Discord](https://docs.discord.com/developers/resources/application#get-current-application), and saves `config.php` and `seed.json` inside **wordlebot**. If lookup is unavailable, copy the two app fields from **General Information**. The host discovers players from the recap. Posting stays off until step 5.
+
+### 3. Upload the files
+
+![Private PHP files and public endpoint in separate folders](docs/upload.svg)
+
+Open the folder **containing** your website's public directory. Its name may be `public_html`, `www` or `htdocs`. Keep these two destinations separate.
+
+| Destination on host | Files from your download |
+|---|---|
+| Private `wordlebot/` beside the public directory | `config.php`, `seed.json`, `core.php`, `cron.php`, `multiplayer.php`, `reports.php`, `scorecard.php` |
+| Public `public_html/wordlebot/` | Only `index.php` from `public_html/wordlebot/` |
+
+**Never put your config, seed, backups or state in the public directory.** If your host uses a different layout, adjust `$dir` near the top of the public index.php to point to the private folder. Leave setup scripts and docs on your computer.
+
+### 4. Connect Discord and test the schedule
+
+1. Under **General Information** in the Developer Portal, set **Interactions Endpoint URL** to `https://YOUR-DOMAIN/wordlebot/index.php` with your own domain. Save it. A normal browser visit returns HTTP 405 by design.
+2. In your host's scheduler, select PHP and the **private** `wordlebot/cron.php`. Choose **Every minute**. If the host asks for a cron expression, use `* * * * *`. If it asks for a shell command, replace both sample paths in `/usr/bin/php /home/ACCOUNT/wordlebot/cron.php` with your host's paths. Include any path prefix supplied by the host only once.
+3. Wait for **Setup only. No Discord changes.** in the job output. While you see **Importing history**, leave the job running. It reads up to 100 channel messages each minute and saves its progress automatically. Check the puzzle range, game count and any missing games before continuing. If the check fails, keep setup mode on and see [Troubleshooting](#troubleshooting).
+
+**How far back does it go?** The bot imports readable official recaps from the current group streak, including solo results and draws. It skips chat and stops at day one, a detected streak change, an unrecognized recap or the oldest available message. Deleted results cannot be recovered from chat. Past wins count without replaying announcements. Existing installations keep their saved history.
+
+### 5. Turn on posting
+
+Run **setup.cmd** again from the same folder. Type **LIVE** when ready. Upload only the updated private `config.php`. Keep the existing `state.json`. The bot registers commands gradually, so allow several minutes. Try **/wordlescorep** for a private preview and **/wordlehealth** to check the schedule. Run only one scheduled job per channel.
+
+## Manual setup
+
+On macOS, Linux or Windows you can skip the wizard. Complete step 1, extract the project, then create these two files in the private `wordlebot` directory.
+
+- Copy `config.example.php` to `config.php`. Fill in the app ID, public key, token, server and channel. Keep `'live'=>false` and use `'names'=>[]` for automatic names.
+- Create `seed.json` using the puzzle number and message ID from your recap. Use the latest recap with two or more players. The last three parts of a Discord message link are the server, channel and message IDs in that order. Keep the ID in quotes.
+
+```json
+{"start":{"number":1454,"source":"123456789012345678"}}
+```
+
+To skip automatic history, add `"history":false` inside `start` before the first run. Follow steps 3 and 4. For step 5, change `'live'=>false` to `'live'=>true` in your private config and upload it again.
+
+## Troubleshooting
+
+| Symptom | What to check |
+|---|---|
+| Discord cannot verify the endpoint | Confirm HTTPS, the public index.php path, private folder access, PHP Sodium and the matching app public key. |
+| Could not open input file | Check the scheduler path to the private cron.php and look for a duplicated home directory prefix. |
+| Recap unavailable | Confirm Message Content Intent, channel access, Read Message History and the link to an official daily recap. |
+| Commands missing | Check for **Live** in the job output and allow time for command registration. |
+| Board appears without a pin | Allow Pin Messages in that channel. The job retries automatically. |
 
 ## Multiplayer
 
@@ -12,21 +95,7 @@ P1, P2 and so on are permanent player numbers, independent of rank. For example,
 
 Discord mentions identify players by ID. Plain @names are matched against known aliases or tracked by name until a matching mention is available. Identical display names or name changes without a mention can be ambiguous. Use distinct names. Additional display labels can be set in the private config names array in player number order.
 
-## Installation
-
-1. Use PHP 8.1+ (64-bit) with cURL, Sodium, JSON, zlib and HTTPS. Create a new Discord application at https://discord.com/developers/applications and enable Message Content Intent under Bot. Use Guild Install with bot and applications.commands. Invite to your server. Allow View Channel, Read Message History, Send Messages, Embed Links, Attach Files and Pin Messages in your Wordle channel. No Administrator permission is necessary. Keep the token private.
-2. Make a private wordlebot directory beside public_html. Copy multiplayer.php, core.php, reports.php, scorecard.php and cron.php into it. Create a private seed.json there. For a new group, use an official recap with at least two players. Replace the number below with the puzzle number on its image and the source with its Discord message ID (enable Developer Mode and use Copy Message ID). Enter the first two names in recap order during setup. Additional players are detected automatically.
-
-       {"start":{"number":2000,"source":"123456789012345678"}}
-
-   For an existing two-player historical import, use the following alternative format. If given an existing private seed, use it unchanged. Otherwise enable Developer Mode in Discord, copy the recap message ID, and use the puzzle number printed on its image. For example, if puzzle 2000 is group streak day 90, offset is 2000 minus 90. Player order must match the two scores in your configuration. The anchor must show two different scores and both real Discord mentions. Use puzzle numbers for anchors. For plain-text names add an optional "aliases" field to seed.json with two lists in player order, for example [["One"],["Two"]]. Replace the example ID below.
-
-       {"offset":1910,"anchors":[2000],"games":{"2000":{"scores":["3","4"],"source":"123456789012345678"}}}
-
-   Use strings 1 to 6, X for a miss and - for absent. A real historical import can contain many games. The final source must be an official recap. The bot verifies the anchors against Discord and identifies both players by ID. It will not publish seed games.
-3. Copy setup.cmd and setup.ps1 beside your local seed.json and run setup.cmd on Windows, or copy config.example.php to config.php and fill in the fields. Use the new app's Application ID, Public Key and bot token. The optional local channel.json contains server and channel IDs and the two player names. Never publish private files. Only upload config.php, seed.json, multiplayer.php, core.php, reports.php, scorecard.php and cron.php to the private directory.
-4. Put public_html/wordlebot/index.php at that same relative location on the host. If your host uses a different layout, adjust the private directory path at the top of index.php. Set the Discord application's Interactions Endpoint URL to https://YOUR-DOMAIN/wordlebot/index.php in General Information. A normal browser visit returns 405 by design.
-5. Run the private cron.php with PHP CLI once per minute. In setup mode it checks identity, verifies historical messages and prints totals. It makes no Discord changes. Check those totals before switching 'live'=>false to 'live'=>true in private config.php. Re-upload only config.php. The next run registers the ten guild commands and catches up on new recaps. Command registration runs in stages, one write per minute. Keep the existing state.json on subsequent deployments. Never run a second instance against the same channel.
+The lowest successful score wins. Solo solves count. A tie for the lowest successful score counts as one draw. A tie below first place does not affect the winner. If nobody solves, nobody wins. The dashboard counts wins, draws and unsolved games separately. Missing games interrupt win streaks.
 
 ## Commands
 
@@ -41,7 +110,11 @@ Discord mentions identify players by ID. Plain @names are matched against known 
 - /wordlerivalry shows shared-game results, largest overall leads and largest deficits recovered to take a lead.
 - /wordlehealth shows the last successful check, stored pin status, most recent backup, puzzle gaps and pending alerts.
 
-## Upgrading from the two-player recap dashboard
+## Upgrades
+
+Already running the multiplayer version? The Windows wizard is for new installations. Keep your configuration, seed and state. For the latest calendar rendering, replace private scorecard.php. For automatic names, update private cron.php and public index.php together and use an empty names array only if the state already contains player labels.
+
+### Upgrading from the two-player recap dashboard
 
 Upload private multiplayer.php first, then reports.php, core.php and cron.php. Keep your live state.json, configuration, backups and seed. No public endpoint change or new permission is required. The next minute job updates the comparison command. The original two-player view stays active until a third player appears.
 
@@ -63,6 +136,8 @@ When the latest recorded recap is newer than the dashboard, the next check repla
 
 ## Operation and recovery
 
-The service reads only the configured channel and accepts English recap text from the pinned official bot ID with Discord user mentions or configured display names. It ignores playing notifications and chat. It derives puzzle numbers from the verified streak offset, without reading images automatically. A skipped recap leaves a gap. Check the images before manually entering any missing score. If the group streak resets, stop the job, back up state.json and verify the first new recap's image number. Set offset in state.json to that number minus the new group streak day and lastDay to zero, preserving games and cursor. Resume the job. Unexpected players or conflicting results need manual review. Edits to older recaps are not automatically rescored.
+Already have a custom historical import? See the [legacy seed reference](docs/legacy.md). New installations import history automatically.
+
+The service reads only the configured channel and accepts English recap text from the pinned official bot ID with Discord user mentions or configured display names. It ignores playing notifications and chat. It derives puzzle numbers from the verified streak offset, without reading images automatically. A skipped recap leaves a gap. Check the images before manually entering any missing score. If the group streak resets, stop the job, back up state.json and verify the first new recap's image number. Set offset in state.json to that number minus the new group streak day and lastDay to zero, preserving games and cursor. Resume the job. Conflicting results need manual review. Edits to older recaps are not automatically rescored.
 
 Private state and the last 30 daily snapshots stay outside the web root. Store a separate private copy. Review cron output on failures. Discord delivery uses a persistent queue, recent-message checks and nonces to reduce duplicates. Run php test.php locally for offline tests. No Discord credentials are required for tests.

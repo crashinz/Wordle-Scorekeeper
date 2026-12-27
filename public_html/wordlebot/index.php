@@ -19,6 +19,7 @@ try{
     if(!in_array($i['type'],[2,3],true)){http_response_code(400);exit;}
     if(empty($cfg['live'])){echo json_encode(['type'=>4,'data'=>['flags'=>64,'content'=>'Scorekeeper setup in progress.']]);exit;}
     $state=readJson($dir.'/state.json');
+    $cfg['names']=roster($state,$cfg);
     // A cached private command must not post publicly while Discord renames the commands.
     if(($i['data']['name']??'')==='wordlescore'&&empty($state['publicScoreId'])){
         echo json_encode(['type'=>4,'data'=>['flags'=>64,'content'=>'Updating command names. Try /wordlescorep privately in a few minutes.']]);exit;

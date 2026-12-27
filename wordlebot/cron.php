@@ -76,6 +76,9 @@ function initializeBoard($seed,$api,$base){
         $s['offset']=$n-$r[0];$s['cursor']=$source;$s['lastDay']=$r[0];
         $scores=registerRecap($s,$m,$r[1]);
         recordGame($s,$n,$scores,$source);
+        if(($seed['start']['history']??true)&&$r[0]>1){
+            $s['backfill']=['before'=>$source,'time'=>$m['timestamp']??null];
+        }
         return $s;
     }
     foreach($seed['games'] as $num=>$game)recordGame($s,(int)$num,$game['scores'],$game['source']);
@@ -107,6 +110,46 @@ function initializeBoard($seed,$api,$base){
         }
     }
     return $s;
+}
+// Walk backwards one page per scheduled run. Keep the forward cursor at the chosen recap.
+function importOlderResults(&$s,$api,$base,$save){
+    if(!isset($s['backfill']))return true;
+    $scan=$s['backfill'];
+    $page=$api('GET',$base.'?limit=100&before='.$scan['before']);
+    $stop=null;
+    foreach($page as $m){
+        $scan['before']=$m['id'];
+        if(($m['author']['id']??null)!==$s['official']||empty($m['author']['bot']))continue;
+        try{$parsed=recap($m,$s['aliases']);}
+        catch(Exception $error){$stop='Unrecognized older recap';break;}
+        if(!$parsed)continue;
+        [$day,$scores]=$parsed;
+        $n=$s['offset']+$day;
+        if($day<1||$n<1||$n>=array_key_first($s['games'])){
+            $stop='Earlier streak or repeated recap';break;
+        }
+        // A reset can look like a smaller day number when intermediate posts were deleted.
+        if(isset($scan['time'],$m['timestamp'])){
+            $elapsed=(strtotime($scan['time'])-strtotime($m['timestamp']))/86400;
+            if(abs($elapsed-($s['lastDay']-$day))>1.25){
+                $stop='Earlier recap dates no longer match the current streak';break;
+            }
+        }
+        $row=registerRecap($s,$m,$scores);
+        recordGame($s,$n,$row,$m['id']);
+        if($day===1){$stop='Reached day one';break;}
+    }
+    if(!$stop&&count($page)===100){
+        $s['backfill']=$scan;
+        $save($s);
+        echo 'Importing history. '.count($s['games'])." games saved. Continuing next minute. No posts yet.\n";
+        return false;
+    }
+    unset($s['backfill']);
+    $s['importSummary']=$stop??'Reached the beginning of visible messages';
+    $s['gaps']=missingPuzzles($s['games']);
+    $save($s);
+    return true;
 }
 function syncGames(&$s,$api,$base,$save,$cfg){
     // Read from the latest message backwards. Stop at the last committed cursor.
@@ -217,12 +260,18 @@ function runScorekeeper(){
     $me=$api('GET','/users/@me');
     if($me['id']!==$cfg['app'])throw new Exception('Wrong bot token for this application');
     $s=is_file($path)?readJson($path):initializeBoard(readJson(__DIR__.'/seed.json'),$api,$base);
-    foreach($cfg['names'] as $i=>$name){
-        if(isset($s['players'][$i])&&$name!=='')$s['aliases'][$name]??=$s['players'][$i];
-    }
     if($s['official']===$cfg['app'])throw new Exception('Choose your separate scorekeeper bot');
     $save=fn($state)=>saveJson($path,$state);
     if(!is_file($path))$save($s);
+    if(!importOlderResults($s,$api,$base,$save))return;
+    if(empty($cfg['live'])&&isset($s['importSummary'])){
+        echo $s['importSummary'].'. Saved #'.array_key_first($s['games']).' through #'.array_key_last($s['games']).'. ';
+        if($s['gaps'])echo 'Missing: '.implode(', ',array_slice($s['gaps'],0,12)).'. ';
+    }
+    $cfg['names']=roster($s,$cfg);
+    foreach($cfg['names'] as $i=>$name){
+        if(isset($s['players'][$i])&&$name!=='')$s['aliases'][$name]??=$s['players'][$i];
+    }
     if(!empty($cfg['live'])){
         $hash=hash('sha256',json_encode([$cfg['app'],$cfg['server'],commands(),array_map('scoreOptions',array_keys(commands()))]));
         if(($s['commands']??'')!==$hash||empty($s['publicScoreId'])){

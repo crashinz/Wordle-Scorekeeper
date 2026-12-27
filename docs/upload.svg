@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="456" viewBox="0 0 1040 456" font-family="Arial, sans-serif"><title>Where the files go on your web host</title>
+<rect x="0" y="0" width="1040" height="456" rx="14" fill="#191E21"/>
+<text x="40" y="60" font-weight="700" font-size="32" fill="#F6F8FA">Where the files go on your web host</text>
+<text x="40" y="104" font-weight="400" font-size="23" fill="#BCCBCF">Open the folder that contains public_html. Both columns start here.</text>
+<rect x="40" y="132" width="468" height="285" rx="14" fill="#283136"/>
+<rect x="532" y="132" width="468" height="285" rx="14" fill="#283136"/>
+<text x="64" y="176" font-weight="700" font-size="25" fill="#FFCE72">PRIVATE   /   wordlebot</text>
+<text x="64" y="219" font-weight="700" font-size="23" fill="#F6F8FA">config.php   +   seed.json</text>
+<text x="64" y="262" font-weight="400" font-size="21" fill="#F6F8FA">core.php   ·   cron.php   ·   reports.php</text>
+<text x="64" y="297" font-weight="400" font-size="21" fill="#F6F8FA">multiplayer.php   ·   scorecard.php</text>
+<text x="64" y="379" font-weight="700" font-size="22" fill="#FFCE72">Run cron.php every minute.</text>
+<text x="556" y="176" font-weight="700" font-size="25" fill="#87E5AE">PUBLIC   /   public_html</text>
+<text x="556" y="219" font-weight="700" font-size="23" fill="#F6F8FA">wordlebot / index.php</text>
+<text x="556" y="262" font-weight="400" font-size="21" fill="#F6F8FA">This is the only public bot file.</text>
+<text x="556" y="297" font-weight="400" font-size="21" fill="#F6F8FA">Keep your existing website files.</text>
+<text x="556" y="379" font-weight="700" font-size="21" fill="#87E5AE">Discord connects here over HTTPS.</text>
+</svg>
