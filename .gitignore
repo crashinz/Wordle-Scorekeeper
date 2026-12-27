@@ -1,0 +1,13 @@
+*
+!/.gitignore
+!/README.md
+!/setup.cmd
+!/setup.ps1
+!/test.php
+!/wordlebot/
+!/wordlebot/core.php
+!/wordlebot/cron.php
+!/wordlebot/config.example.php
+!/public_html/
+!/public_html/wordlebot/
+!/public_html/wordlebot/index.php
