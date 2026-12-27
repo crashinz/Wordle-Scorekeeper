@@ -66,7 +66,18 @@ function discordApi($cfg,$method,$route,$body=null){
     return json_decode($raw,true,512,JSON_THROW_ON_ERROR);
 }
 function initializeBoard($seed,$api,$base){
-    $s=['games'=>[],'queue'=>[],'offset'=>$seed['offset'],'players'=>[],'official'=>'','lastDay'=>0];
+    $s=['games'=>[],'queue'=>[],'offset'=>$seed['offset']??0,'players'=>[],'official'=>'','lastDay'=>0];
+    if(isset($seed['start'])){
+        $n=(int)$seed['start']['number'];$source=(string)$seed['start']['source'];
+        if($n<1||!ctype_digit($source))throw new Exception('Invalid starting recap');
+        $m=$api('GET',$base.'/'.$source);
+        if(empty($m['author']['bot'])||!($r=recap($m))||count($r[1])<2)throw new Exception('Choose an official recap with at least two players');
+        $s['official']=$m['author']['id'];$s['aliases']=[];
+        $s['offset']=$n-$r[0];$s['cursor']=$source;$s['lastDay']=$r[0];
+        $scores=registerRecap($s,$m,$r[1]);
+        recordGame($s,$n,$scores,$source);
+        return $s;
+    }
     foreach($seed['games'] as $num=>$game)recordGame($s,(int)$num,$game['scores'],$game['source']);
     $last=array_key_last($s['games']);
     $s['cursor']=$s['games'][$last]['source'];
@@ -133,6 +144,10 @@ function adoptBoard(&$s,$id,$version,$date){
 }
 function dashboardBody($s,$cfg){
     $out=['allowed_mentions'=>['parse'=>[]],'components'=>scoreButtons('live'),'embeds'=>[board($s,$cfg)]];
+    if(count($s['players'])>2){
+        if($buttons=leagueNav(count($s['players']),0,'league:all:'))$out['components'][]=['type'=>1,'components'=>$buttons];
+        return $out+['attachments'=>[]];
+    }
     try{
         $png=scoreImage($s,$cfg);
         return withImage($out,$s,$cfg)+['_png'=>$png];
@@ -202,6 +217,9 @@ function runScorekeeper(){
     $me=$api('GET','/users/@me');
     if($me['id']!==$cfg['app'])throw new Exception('Wrong bot token for this application');
     $s=is_file($path)?readJson($path):initializeBoard(readJson(__DIR__.'/seed.json'),$api,$base);
+    foreach($cfg['names'] as $i=>$name){
+        if(isset($s['players'][$i])&&$name!=='')$s['aliases'][$name]??=$s['players'][$i];
+    }
     if($s['official']===$cfg['app'])throw new Exception('Choose your separate scorekeeper bot');
     $save=fn($state)=>saveJson($path,$state);
     if(!is_file($path))$save($s);
@@ -225,6 +243,11 @@ function runScorekeeper(){
         if(!is_file($daily))saveJson($daily,$s);
         foreach(array_slice(array_reverse(glob($backup.'/????-??-??.json')),30) as $old)unlink($old);
         $s['lastCheck']=time();$save($s);
+    }
+    if(count($s['players'])>2){
+        $summary=leagueStats($s['games'],roster($s,$cfg));
+        echo (empty($cfg['live'])?'Setup only. No Discord changes. ':'Live. ').count($s['games']).' games. Wins '.implode(' / ',$summary['wins']).". Draws {$summary['draws']}. Last puzzle #".array_key_last($s['games'])."\n";
+        return;
     }
     [$w]=stats($s['games']);
     echo (empty($cfg['live'])?'Setup only. No Discord changes. ':'Live. ').count($s['games'])." games. Wins $w[0] / $w[1]. Draws $w[2]. Last puzzle #".array_key_last($s['games'])."\n";

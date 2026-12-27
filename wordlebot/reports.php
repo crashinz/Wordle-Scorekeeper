@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__.'/multiplayer.php';
 function easternWordle($time){
     return (new DateTimeImmutable('@'.$time))->setTimezone(new DateTimeZone('America/New_York'));
 }
@@ -48,6 +49,9 @@ function rivalryCard($s,$cfg){
 }
 function scoreOptions($name){
     return match($name){
+        'wordlerivalry'=>[
+            ['type'=>4,'name'=>'first','description'=>'First player number from /wordlescorep','min_value'=>1],
+            ['type'=>4,'name'=>'second','description'=>'Second player number from /wordlescorep','min_value'=>1]],
         'wordlehistory'=>[['type'=>4,'name'=>'number','description'=>'Puzzle number, or omit for the latest game','min_value'=>1,'max_value'=>99999]],
         'wordlecalendar'=>[['type'=>4,'name'=>'year','description'=>'Calendar year in Eastern time','min_value'=>2021,'max_value'=>9999]],
         default=>[]
@@ -70,9 +74,16 @@ function puzzleHistory($s,$cfg,$number){
     }
     $lines=[];
     if(isset($games[$n])){
-        $scores=$games[$n]['scores'];$w=outcome($scores);
+        $scores=$games[$n]['scores'];$w=gameWinners($scores);
+        if(count($cfg['names'])>2){
+            $lines[]=!$w?'**No solve**':(count($w)>1?'**Draw**':'**'.$cfg['names'][$w[0]].' won**');
+            foreach($scores as $k=>$v)if($v!=='-')$lines[]=$cfg['names'][$k]."  ·  $v/6";
+            if(count($lines)>26)$lines=[...array_slice($lines,0,26),'See original game for remaining players.'];
+        }else{
+        $w=outcome($scores);
         $lines[]=match($w){2=>'**Draw**',3=>'**No solve**',default=>'**'.$cfg['names'][$w].' won**'};
         foreach($scores as $k=>$v)$lines[]=$cfg['names'][$k].'  ·  '.($v==='-'?'Did not play':"$v/6");
+        }
         $source=$games[$n]['source'];
         if(ctype_digit((string)$source))$lines[]='[View original game](https://discord.com/channels/'.$cfg['server'].'/'.$cfg['channel'].'/'.$source.')';
     }else $lines[]='No result saved for this puzzle.';
@@ -93,13 +104,17 @@ function calendarReport($s,$cfg,$year,$q,$now){
         $offset=(int)$start->format('w');$days=[];$text='';
         for($d=1;$d<=(int)$start->format('t');$d++){
             $n=puzzleOn($start)+$d-1;
-            $days[$d]=isset($games[$n])?outcome($games[$n]['scores']):($n>=$first&&$n<=$last?4:5);
+            if(isset($games[$n])){
+                $w=gameWinners($games[$n]['scores']);
+                $days[$d]=!$w?3:(count($w)>1?2:(count($cfg['names'])>2?1:$w[0]));
+            }else $days[$d]=$n>=$first&&$n<=$last?4:5;
             $text.=['🟨','🟩','⬜','🟥','🟪','⬛'][$days[$d]].sprintf('%02d',$d).($d%7===0?"\n":'');
         }
         $months[$start->format('F')]=compact('offset','days');
         $lines[]='**'.$start->format('F')."**\n".$text;
     }
     $legend='🟨 '.$cfg['names'][0].'   🟩 '.$cfg['names'][1]."   ⬜ Draw\n🟥 No solve   🟪 Missing   ⬛ Outside history   ·   Blue rim = today";
+    if(count($cfg['names'])>2)$legend="🟩 Outright win   ⬜ Draw   🟥 No solve\n🟪 Missing   ⬛ Outside history   ·   Blue rim = today";
     $out=privateReport(['title'=>"$year · Wordle calendar",'description'=>$legend."\n".implode("\n",$lines)],$buttons);
     $out['visual']=['kind'=>'calendar','months'=>$months,'year'=>$year,'legend'=>$legend,'today'=>$today->format('Y-F-j')];
     return $out;
@@ -120,6 +135,19 @@ function scoreHealth($s,$now){
 function eventSummary($games,$cfg){
     $n=array_key_last($games);$last=array_pop($games);
     if(!$games)return [];
+    if(count($cfg['names'])>2){
+        $w=gameWinners($last['scores']);
+        if(count($w)!==1)return [];
+        $i=$w[0];$name=$cfg['names'][$i];$info=[];
+        $before=leagueStats($games,$cfg['names']);
+        $games[$n]=$last;
+        $after=leagueStats($games,$cfg['names']);
+        $wins=$after['wins'][$i];$run=$after['current'][$i];
+        if($wins===max($after['wins'])&&count(array_keys($after['wins'],$wins))>1)$info[]="⚖️ $name tied for first · $wins wins";
+        if($after['lastSwitch']===$n)$info[]="👑 $name takes the lead · $wins wins";
+        if($run>1&&$run>$before['best'][$i])$info[]="🔥 New personal record · $name won $run in a row";
+        return $info;
+    }
     $w=outcome($last['scores']);if($w>1)return [];
     [$wins,$best,$current]=stats($games);
     $streak=isset($games[$n-1])?$current[$w]+1:1;
@@ -135,6 +163,7 @@ function eventSummary($games,$cfg){
     return $info;
 }
 function trackNewResults(&$s,$old,$cfg){
+    if(count($s['players']??[])>2)$cfg['names']=roster($s,$cfg);
     $games=$s['games'];$prefix=[];
     foreach($games as $n=>$game){
         $prefix[$n]=$game;
@@ -157,7 +186,16 @@ function queueChampions(&$s,$now,$cfg){
         $end=$start->modify('+1 month');
         if($today<$end->setTime(14,0)||$last<$end->modify('-1 day'))break;
         $subset=array_filter($s['games'],fn($n)=>$n>=puzzleOn($start)&&$n<puzzleOn($end),ARRAY_FILTER_USE_KEY);
-        if($subset){
+        if($subset&&count($s['players']??[])>2){
+            $names=roster($s,$cfg);$stats=leagueStats($subset,$names);
+            $max=max($stats['wins']);$leaders=array_keys($stats['wins'],$max,true);
+            $title=!$max?'No outright wins':(count($leaders)>1?'Tied on wins':$names[$leaders[0]].' wins the month');
+            $rows=leagueRows($stats,$names);$missing=(int)$start->format('t')-count($subset);
+            $summary="Draws · {$stats['draws']}   Unsolved · {$stats['unsolved']}".($missing?"\n$missing dates unavailable.":'');
+            if(count($rows)>20)$summary.="\nTop 20 of ".count($rows)." players";
+            $s['notices']['month-'.$start->format('Y-m')]=['title'=>'🏆 '.$start->format('F Y').' · '.$title,
+                'description'=>implode("\n",array_slice($rows,0,20))."\n".$summary];
+        }elseif($subset){
             [$w]=stats($subset);$names=$cfg['names'];
             $title=$w[0]===$w[1]?'Tied on wins':$names[$w[0]>$w[1]?0:1].' wins the month';
             $missing=(int)$start->format('t')-count($subset);

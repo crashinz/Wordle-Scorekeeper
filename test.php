@@ -154,3 +154,57 @@ $monthly['notices']=[];
 queueChampions($monthly,$at('2027-01-01 14:01'),$cfg);
 checkScore(!$monthly['notices']);
 echo "Rivalry, announcements, gap detection, navigation, charts and monthly awards passed.\n";
+
+$third='333333333333333333';
+$group=initializeBoard($seed,fn()=>$first,'test');
+$join=sampleMessage(2,"2/6: <@$third>\n3/6: <@$a> <@$b>",2);
+$join['mentions']=[['id'=>$third,'global_name'=>'Three']];
+$auto=initializeBoard(['start'=>['source'=>'2','number'=>1002]],fn()=>$join,'test');
+checkScore($auto['games'][1002]['scores']===['2','3','3']&&$auto['offset']===1000);
+ingest($group,$join);
+ingest($group,sampleMessage(3,"5/6: <@$third>",3));
+ingest($group,sampleMessage(4,"3/6: <@$third> <@$a> <@$b>",4));
+ingest($group,sampleMessage(5,"X/6: <@$third> <@$a>",5));
+checkScore($group['games'][1001]===$seed['games'][1001]);
+$names=roster($group,$cfg);
+checkScore($names===['One','Two','Three']);
+$ranked=leagueStats($group['games'],$names);
+checkScore($ranked['wins']===[1,0,2]&&$ranked['draws']===1&&$ranked['unsolved']===1);
+checkScore($ranked['best']===[1,0,2]&&$ranked['current']===[0,0,0]&&$ranked['lastSwitch']===1003);
+trackNewResults($group,1001,$cfg);
+checkScore(str_contains($group['notices']['game-1003']['description'],'personal record'));
+$live=dashboardBody($group,$cfg);
+checkScore(!isset($live['_png'])&&str_contains($live['embeds'][0]['description'],'#1  Three'));
+$channel=['channel_id'=>'c','guild_id'=>'s'];
+foreach(commands() as $cmd=>$label){
+    $r=respondWordle($channel+['data'=>['name'=>$cmd]],$cfg,$group);
+    checkScore($r['data']['flags']===($cmd==='wordlescore'?4096:64));
+}
+foreach($live['components'][0]['components'] as $button){
+    $r=respondWordle($channel+['type'=>3,'data'=>$button],$cfg,$group);
+    checkScore($r['data']['flags']===64&&isset($r['data']['embeds']));
+}
+$pair=respondWordle($channel+['data'=>['name'=>'wordlerivalry','options'=>[['name'=>'first','value'=>2],['name'=>'second','value'=>3]]]],$cfg,$group);
+checkScore(str_contains($pair['data']['embeds'][0]['title'],'2 shared games'));
+$group['nextChampion']=puzzleDate(1001)->format('Y-m');
+queueChampions($group,$at('2027-01-01 15:00'),$cfg);
+$monthTest=$group;
+$monthTest['games']=[$end=>['scores'=>['X','4','3']]];
+$monthTest['nextChampion']='2026-12';
+queueChampions($monthTest,$at('2027-01-01 15:00'),$cfg);
+checkScore(str_contains($monthTest['notices']['month-2026-12']['title'],'Three wins'));
+ingest($group,sampleMessage(6,"2/6: @Four",6));
+ingest($group,sampleMessage(7,"3/6: @Four",7));
+checkScore(count($group['players'])===4&&$group['games'][1007]['scores']===['-','-','-','3']);
+$mixed=$group;
+$mention=sampleMessage(8,"3/6: <@444444444444444444>\n4/6: @Three",8);
+$mention['mentions']=[['id'=>'444444444444444444','global_name'=>'Four']];
+ingest($mixed,$mention);
+checkScore(count($mixed['players'])===4&&$mixed['games'][1008]['scores']===['-','-','4','3']);
+ingest($mixed,sampleMessage(9,"2/6: @Four",9));
+checkScore(count($mixed['players'])===4&&$mixed['games'][1009]['scores'][3]==='2');
+for($i=8;$i<=15;$i++)ingest($group,sampleMessage($i,"2/6: @New$i",$i));
+$nav=dashboardBody($group,$cfg)['components'][1]['components'][0];
+$r=respondWordle($channel+['type'=>3,'data'=>$nav],$cfg,$group);
+checkScore($r['data']['flags']===64&&str_contains($r['data']['embeds'][0]['footer']['text'],'2/2'));
+echo "Multiplayer registration, history, scoring, streaks, comparisons, reports, pagination and awards passed.\n";

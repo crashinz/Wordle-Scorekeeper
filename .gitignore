@@ -6,6 +6,7 @@
 !/test.php
 !/wordlebot/
 !/wordlebot/core.php
+!/wordlebot/multiplayer.php
 !/wordlebot/cron.php
 !/wordlebot/config.example.php
 !/public_html/
