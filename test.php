@@ -8,9 +8,10 @@ function sampleMessage($day,$scores,$id){
 }
 $seed=['offset'=>1000,'anchors'=>[1001],'games'=>[1001=>['scores'=>['3','4'],'source'=>'1']]];
 $first=sampleMessage(1,"**3/6:** <@$a>\n4/6: <@!$b>",1);
+$seed['aliases']=[['One'],['Two']];
 $s=initializeBoard($seed,fn()=>$first,'test');
 checkScore($s['players']===[$a,$b]&&!$s['queue']);
-$messages=[sampleMessage(2,"4/6: <@$a> <@$b>",2),sampleMessage(3,"2/6: <@$b>",3),sampleMessage(4,"5/6: <@$a> X/6: <@$b>",4)];
+$messages=[sampleMessage(2,"4/6: @One <@$b>",2),sampleMessage(3,"2/6: @Two",3),sampleMessage(4,"5/6: <@$a> X/6: <@$b>",4)];
 $spoof=$messages[2];$spoof['author']['id']='other';$spoof['id']='5';$messages[]=$spoof;
 $sent=[];
 $api=function($method,$route,$payload=null)use(&$sent,&$messages){

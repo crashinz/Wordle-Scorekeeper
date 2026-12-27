@@ -17,6 +17,7 @@ function initializeBoard($seed,$api,$base){
     $s['cursor']=$s['games'][$last]['source'];
     $s['lastDay']=$last-$s['offset'];
     foreach($seed['anchors'] as $num){
+        if(!isset($s['games'][$num]))throw new Exception('Use puzzle numbers for seed anchors.');
         $g=$s['games'][$num];
         $m=$api('GET',$base.'/'.$g['source']);
         if(empty($m['author']['bot'])||($s['official']&&$s['official']!==$m['author']['id']))throw new Exception('Wrong recap author');
@@ -32,6 +33,13 @@ function initializeBoard($seed,$api,$base){
     }
     ksort($s['players']);
     if(count(array_unique($s['players']))!==2)throw new Exception('Need an anchor with two distinct scores');
+    $s['aliases']=[];
+    foreach($seed['aliases']??[] as $idx=>$names){
+        foreach($names as $name){
+            if(!isset($s['players'][$idx])||isset($s['aliases'][$name]))throw new Exception('Invalid display name alias.');
+            $s['aliases'][$name]=$s['players'][$idx];
+        }
+    }
     return $s;
 }
 function syncGames(&$s,$api,$base,$save,$cfg){

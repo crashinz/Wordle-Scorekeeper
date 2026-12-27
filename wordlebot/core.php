@@ -15,15 +15,21 @@ function outcome($scores){
     if(min($x,$y)===7)return 3;
     return $x===$y?2:($x<$y?0:1);
 }
-function recap($m){
+function recap($m,$aliases=[]){
     $body=$m['content']??'';
     foreach($m['embeds']??[] as $e){
         $body.="\n".($e['title']??'')."\n".($e['description']??'');
         foreach($e['fields']??[] as $f)$body.="\n".$f['name']." ".$f['value'];
     }
-    $body=str_replace(['*','_',chr(96)],'',$body);
+    $body=str_replace(['*',chr(96)],'',$body);
     if(!preg_match('/yesterday[’\x27]s results/i',$body))return null;
     if(!preg_match('/\b(\d+)[ -]day streak/i',$body,$day))throw new Exception('Recap format needs review');
+    // Discord can mix real mentions and unlinked @display names in the same recap.
+    $body=preg_replace_callback('/(?<!<)@([^@<\r\n]+)/u',function($match)use($aliases){
+        $name=trim($match[1]);
+        if(!isset($aliases[$name]))throw new Exception('Unknown display name in recap. Check aliases.');
+        return '<@'.$aliases[$name].'> ';
+    },$body);
     preg_match_all('/(?<!\d)([1-6X])\s*\/\s*6\s*:|<@!?(\d{17,20})>/i',$body,$matches,PREG_SET_ORDER);
     $scores=[];$value=null;
     foreach($matches as $item){
@@ -49,7 +55,7 @@ function recordGame(&$state,$number,$scores,$source){
 }
 function ingest(&$s,$m){
     if(($m['author']['id']??'')!==$s['official']||empty($m['author']['bot']))return;
-    $parsed=recap($m);
+    $parsed=recap($m,$s['aliases']??[]);
     if(!$parsed)return;
     [$day,$byId]=$parsed;
     if(array_diff(array_keys($byId),$s['players']))throw new Exception('Unrecognized player. Review the recap.');
