@@ -16,7 +16,18 @@ try{
     if(($i['application_id']??'')!==$cfg['app']){http_response_code(401);exit;}
     header('Content-Type: application/json');
     if($i['type']===1){echo '{"type":1}';exit;}
-    if($i['type']!==2){http_response_code(400);exit;}
+    if(!in_array($i['type'],[2,3],true)){http_response_code(400);exit;}
     if(empty($cfg['live'])){echo json_encode(['type'=>4,'data'=>['flags'=>64,'content'=>'Scorekeeper setup in progress.']]);exit;}
-    echo json_encode(respondWordle($i,$cfg,readJson($dir.'/state.json')),JSON_THROW_ON_ERROR);
+    $state=readJson($dir.'/state.json');
+    // A cached private command must not post publicly while Discord renames the commands.
+    if(($i['data']['name']??'')==='wordlescore'&&empty($state['publicScoreId'])){
+        echo json_encode(['type'=>4,'data'=>['flags'=>64,'content'=>'Updating command names. Try /wordlescorep privately in a few minutes.']]);exit;
+    }
+    if(($i['data']['name']??'')==='wordlescore'&&($i['data']['id']??'')!==$state['publicScoreId'])$i['data']['name']='wordlescorep';
+    $reply=respondWordle($i,$cfg,$state);
+    if($i['type']===2&&in_array($i['data']['name']??'',['wordlescore','wordlescorep'],true)&&is_file($dir.'/scorecard.php')){
+        require_once $dir.'/scorecard.php';
+        $reply=sendScoreCopy($reply,$i,$state,$cfg);
+    }
+    echo json_encode($reply,JSON_THROW_ON_ERROR);
 }catch(Throwable $e){http_response_code(500);}

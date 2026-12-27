@@ -114,12 +114,24 @@ function board($s,$cfg,$mode='all',$number=null,$now=null){
         'description'=>implode('   •   ',$lines)."\n\n**$label**  ·  ".count($games)." games\n".$summary,
         'fields'=>$fields,'footer'=>['text'=>'Wordle Scorekeeper'.($wins[3]?'  ·  '.$wins[3].' unsolved':'').($missing?"  ·  $missing missing":'')]];
 }
-function announcement($s,$cfg,$num){
-    return ['embeds'=>[board($s,$cfg,'all',$num)],'flags'=>4096,'allowed_mentions'=>['parse'=>[]],
-        'nonce'=>'wordle-'.$num,'enforce_nonce'=>true];
+function scoreButtons($kind='copy'){
+    $row=[];
+    foreach(['stats'=>'Statistics','month'=>'This Month','records'=>'Records'] as $key=>$label)
+        $row[]=['type'=>2,'style'=>2,'label'=>$label,'custom_id'=>"score:$kind:$key"];
+    return [['type'=>1,'components'=>$row]];
+}
+function recordsCard($s,$cfg){
+    [$wins,$best,$current,$dist]=stats($s['games']);
+    $fields=[];
+    foreach($cfg['names'] as $i=>$name){
+        $fast='No solves';
+        for($d=1;$d<=6;$d++)if($dist[$i][$d]){$fast="$d/6  ·  ".$dist[$i][$d].' times';break;}
+        $fields[]=['name'=>$name,'value'=>"Best solve  ·  $fast\nLongest win streak  ·  **".$best[$i]."**\nCurrent win streak  ·  **".$current[$i].'**'];
+    }
+    return ['title'=>'Wordle · Personal records','color'=>0x538D4E,'fields'=>$fields];
 }
 function commands(){
-    return ['wordlescore'=>'Show the standings privately','wordleboard'=>'Share the standings silently in this channel',
+    return ['wordlescore'=>'Public · Post a silent copy of the standings','wordlescorep'=>'Private · Show the standings only to you',
         'wordlestats'=>'Private guess averages, distribution and win streaks','wordlemonth'=>'Private monthly leaderboard',
         'wordleyear'=>'Private yearly leaderboard','wordlehelp'=>'Private scoring rules and commands'];
 }
@@ -127,12 +139,21 @@ function respondWordle($i,$cfg,$s){
     $private=fn($text)=>['type'=>4,'data'=>['flags'=>64,'content'=>$text,'allowed_mentions'=>['parse'=>[]]]];
     if(($i['guild_id']??'')!==$cfg['server']||($i['channel_id']??'')!==$cfg['channel'])return $private('Use this command in the configured Wordle channel.');
     $cmd=$i['data']['name']??'';
-    if(!isset(commands()[$cmd]))return $private('Unknown command.');
+    if(($i['type']??2)===3){
+        if(!preg_match('/^score:(?:copy|live):(stats|month|records)$/D',$i['data']['custom_id']??'',$match))return $private('Unknown button.');
+        $cmd='wordle'.$match[1];
+        if($cmd==='wordlerecords')return ['type'=>4,'data'=>['flags'=>64,'embeds'=>[recordsCard($s,$cfg)],'allowed_mentions'=>['parse'=>[]]]];
+    }
+    if(!isset(commands()[$cmd]))return $private('Use /wordlescore for a public copy or /wordlescorep for a private one.');
     if($cmd==='wordlehelp'){
-        $lines=['**Wordle Scorekeeper**','Lowest successful score wins. Solo solves count. Equal solves draw. No solves earn no wins.'];
+        $lines=['**Wordle Scorekeeper**','Lowest successful score wins. Solo solves count. Equal solves draw. No solves earn no wins.',
+            'The pinned board refreshes after recaps and moves to the bottom at 2 PM Eastern. All three buttons reply privately.',
+            'Last 5 games · Player initials show wins, = means draw, X means no solve.'];
         foreach(commands() as $name=>$desc)$lines[]='/'.$name.'  ·  '.$desc;
         return $private(implode("\n",$lines));
     }
     $mode=match($cmd){'wordlemonth'=>'month','wordleyear'=>'year','wordlestats'=>'stats',default=>'all'};
-    return ['type'=>4,'data'=>['flags'=>$cmd==='wordleboard'?4096:64,'allowed_mentions'=>['parse'=>[]],'embeds'=>[board($s,$cfg,$mode)]]];
+    $out=['flags'=>$cmd==='wordlescore'?4096:64,'allowed_mentions'=>['parse'=>[]],'embeds'=>[board($s,$cfg,$mode)]];
+    if($mode==='all')$out['components']=scoreButtons();
+    return ['type'=>4,'data'=>$out];
 }

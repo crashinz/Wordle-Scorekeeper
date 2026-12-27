@@ -11,3 +11,5 @@
 !/public_html/
 !/public_html/wordlebot/
 !/public_html/wordlebot/index.php
+!/wordlebot/scorecard.php
+!/build-card.py

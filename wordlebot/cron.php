@@ -1,11 +1,23 @@
 <?php
 if(PHP_SAPI!=='cli')exit;
 require_once __DIR__.'/core.php';
+require_once __DIR__.'/scorecard.php';
 function registerCommands($api,$cfg){
     $route='/applications/'.$cfg['app'].'/guilds/'.$cfg['server'].'/commands';
     $existing=[];
     foreach($api('GET',$route) as $command){
         if($command['type']===1)$existing[$command['name']]=$command;
+    }
+    // Preserve the old private command's identity and rename the old public one.
+    if(isset($existing['wordleboard'])){
+        if(!isset($existing['wordlescorep'])&&isset($existing['wordlescore'])){
+            $api('PATCH',$route.'/'.$existing['wordlescore']['id'],['name'=>'wordlescorep','description'=>commands()['wordlescorep']]);
+        }elseif(!isset($existing['wordlescore'])){
+            $api('PATCH',$route.'/'.$existing['wordleboard']['id'],['name'=>'wordlescore','description'=>commands()['wordlescore']]);
+        }else{
+            $api('DELETE',$route.'/'.$existing['wordleboard']['id']);
+        }
+        return false;
     }
     $pending=commands();
     foreach($existing as $name=>$command){
@@ -22,15 +34,22 @@ function retrySeconds($raw,$header){
     return 1+(int)ceil(max(0,(float)($json['retry_after']??$header??60)));
 }
 function discordApi($cfg,$method,$route,$body=null){
+    $png=$body['_png']??null;
+    if($png!==null)unset($body['_png']);
+    $headers=['Authorization: Bot '.$cfg['token']];
+    if(!$png)$headers[]='Content-Type: application/json';
     $retry=null;
     $ch=curl_init('https://discord.com/api/v10'.$route);
     curl_setopt_array($ch,[CURLOPT_CUSTOMREQUEST=>$method,CURLOPT_HEADERFUNCTION=>function($ch,$line)use(&$retry){
         if(preg_match('/^retry-after:\s*([0-9.]+)/i',$line,$match))$retry=$match[1];
         return strlen($line);
     },CURLOPT_RETURNTRANSFER=>true,CURLOPT_TIMEOUT=>12,
-        CURLOPT_CONNECTTIMEOUT=>5,CURLOPT_HTTPHEADER=>['Authorization: Bot '.$cfg['token'],'Content-Type: application/json']]);
-    if($body!==null)curl_setopt($ch,CURLOPT_POSTFIELDS,json_encode($body,JSON_THROW_ON_ERROR));
+        CURLOPT_CONNECTTIMEOUT=>5,CURLOPT_HTTPHEADER=>$headers]);
+    if($body!==null)curl_setopt($ch,CURLOPT_POSTFIELDS,$png?cardFiles($body,$png):json_encode($body,JSON_THROW_ON_ERROR));
     $raw=curl_exec($ch);$status=curl_getinfo($ch,CURLINFO_RESPONSE_CODE);
+    if($status===204)return [];
+    if($status===404&&(json_decode($raw,true)['code']??0)===10008)throw new Exception('Dashboard message not found',10008);
+    if($status===403&&str_contains($route,'/messages/pins/'))throw new Exception('Allow Pin Messages for Scorekeeper in the Wordle channel.',403);
     if($status===429){
         $delay=retrySeconds($raw,$retry);
         saveJson(__DIR__.'/cooldown.json',['until'=>time()+$delay]);
@@ -85,20 +104,79 @@ function syncGames(&$s,$api,$base,$save,$cfg){
         }
         if(count($messages)>5000)throw new Exception('More than 5000 new messages. Catch up in smaller batches.');
     }while(!$done);
-    $mine=$cfg['app'];
-    $recent=[];
+    $recovered=null;
     foreach(array_reverse($messages) as $m){
-        if($m['author']['id']===$mine&&preg_match('/^Wordle #(\d+)  ·/u',$m['embeds'][0]['title']??'',$match)&&empty($m['interaction_metadata'])&&empty($m['interaction']))$recent[$match[1]]=true;
+        if(($m['author']['id']??null)===$cfg['app']&&($m['components'][0]['components'][0]['custom_id']??'')==='score:live:stats'
+            &&!isset($m['interaction_metadata'])&&!isset($m['interaction']))$recovered=$m['id'];
         if($m['author']['id']===$s['official']&&empty($m['content'])&&empty($m['embeds'])&&empty($m['attachments']))throw new Exception('Wordle content unavailable. Check Message Content Intent.');
         ingest($s,$m);
         $s['cursor']=$m['id'];
     }
-    // Persist pending posts before making the request. A retry checks Discord for a prior delivery.
-    if($messages)$save($s);
-    foreach(array_keys($s['queue']) as $num){
-        if(!isset($recent[$num]))$api('POST',$base,announcement($s,$cfg,$num));
-        unset($s['queue'][$num]);$save($s);
+    // A POST may have succeeded just before the minute job lost its connection.
+    if(isset($s['posting'])&&$recovered&&$recovered!==($s['dashboard']['id']??null)){
+        adoptBoard($s,$recovered,$s['posting']['version'],$s['posting']['date']);
     }
+    if($messages)$save($s);
+}
+function adoptBoard(&$s,$id,$version,$date){
+    $old=$s['dashboard']['id']??($s['dashboard']['old']??null);
+    $s['dashboard']=['id'=>$id,'version'=>$version,'date'=>$date,'old'=>$old,'pinned'=>false];
+    unset($s['posting']);
+}
+function dashboardBody($s,$cfg){
+    $out=['allowed_mentions'=>['parse'=>[]],'components'=>scoreButtons('live'),'embeds'=>[board($s,$cfg)]];
+    try{
+        $png=scoreImage($s,$cfg);
+        return withImage($out,$s,$cfg)+['_png'=>$png];
+    }catch(Throwable $e){return $out+['attachments'=>[]];}
+}
+function dashboardTick(&$s,$api,$base,$save,$cfg,$time){
+    $local=(new DateTimeImmutable('@'.$time))->setTimezone(new DateTimeZone('America/New_York'));
+    // The dashboard day starts at 2 PM, including on the initial deployment.
+    $today=($local->format('H')<'14'?$local->modify('-1 day'):$local)->format('Y-m-d');
+    $version=hash('sha256',json_encode([$s['games'],$cfg['names'],1],JSON_THROW_ON_ERROR));
+    $board=$s['dashboard']??[];
+    $due=$local->format('H')==='14'&&($board['date']??'')!==$today&&!empty($board['pinned'])&&empty($board['old']);
+    if(empty($board['id'])||$due||isset($s['posting'])){
+        $nonce=$s['posting']['nonce']??('ws-'.bin2hex(random_bytes(10)));
+        $s['posting']=['nonce'=>$nonce,'version'=>$version,'date'=>$today];
+        $save($s);
+        $new=$api('POST',$base,dashboardBody($s,$cfg)+['flags'=>4096,'nonce'=>$nonce,'enforce_nonce'=>true]);
+        if(empty($new['id']))throw new Exception('Missing dashboard receipt');
+        adoptBoard($s,$new['id'],$version,$today);
+        $save($s);
+    }
+    $b=&$s['dashboard'];
+    try{
+        if($b['version']!==$version){
+            $api('PATCH',$base.'/'.$b['id'],dashboardBody($s,$cfg));
+            $b['version']=$version;
+            $save($s);
+        }
+        if(!$b['pinned']&&($b['pinAfter']??0)<=$time){
+            $api('PUT',$base.'/pins/'.$b['id']);
+            $b['pinned']=true;
+            unset($b['pinAfter']);
+            $save($s);
+        }
+    }catch(Exception $e){
+        if($e->getCode()===403){
+            $b['pinAfter']=$time+300;
+        }elseif($e->getCode()===10008){
+            unset($b['id']);
+        }else throw $e;
+        $save($s);
+        echo $e->getMessage().' ';
+        return;
+    }
+    if($b['pinned']&&!empty($b['old'])&&$b['old']!==$b['id']){
+        try{$api('DELETE',$base.'/'.$b['old']);}
+        catch(Exception $e){if($e->getCode()!==10008)throw $e;}
+        unset($b['old']);
+        $save($s);
+    }
+    if(!empty($s['queue'])){$s['queue']=[];$save($s);}
+    echo $b['pinned']?'Dashboard pinned. ':'Pin pending. ';
 }
 function runScorekeeper(){
     $path=__DIR__.'/state.json';$lock=fopen(__DIR__.'/job.lock','c');
@@ -119,12 +197,15 @@ function runScorekeeper(){
     if(!is_file($path))$save($s);
     if(!empty($cfg['live'])){
         $hash=hash('sha256',json_encode([$cfg['app'],$cfg['server'],commands()]));
-        if(($s['commands']??'')!==$hash){
+        if(($s['commands']??'')!==$hash||empty($s['publicScoreId'])){
             if(registerCommands($api,$cfg)){
+                $guildCommands=$api('GET','/applications/'.$cfg['app'].'/guilds/'.$cfg['server'].'/commands');
+                foreach($guildCommands as $cmd)if($cmd['name']==='wordlescore'&&$cmd['type']===1)$s['publicScoreId']=$cmd['id'];
                 $s['commands']=$hash;$save($s);
             }else echo "Registering commands in stages. ";
         }
         syncGames($s,$api,$base,$save,$cfg);
+        dashboardTick($s,$api,$base,$save,$cfg,time());
         $backup=__DIR__.'/backups';
         if(!is_dir($backup))mkdir($backup,0700);
         $daily=$backup.'/'.gmdate('Y-m-d').'.json';
