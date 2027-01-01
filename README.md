@@ -19,6 +19,14 @@ These are real bot renders from fictional players and generated results. Select 
 
 </details>
 
+## Automatic dashboard cleanup
+
+After a restore, an older scoreboard can remain pinned even if the bot has lost its message ID. Scorekeeper checks the channel’s pins and 100 most recent messages after pinning a new dashboard and every six hours thereafter.
+
+It verifies that the current dashboard is pinned before removing older live dashboards posted by this bot. If it finds a newer dashboard, cleanup stops. It leaves `/wordlescore` copies, announcements, player messages and other bots’ posts alone.
+
+If the board looks stale, run `/wordlehealth` privately. Compare **Latest puzzle** with the pinned board and check **Last successful check** before attempting to reimport scores.
+
 ## Windows setup
 
 You need permission to add a bot to your Discord server, an English **daily results recap with at least two players**, and a web host with HTTPS, private file storage and a once-per-minute scheduled task. Use PHP 8.1+ (64-bit) with cURL, Sodium, JSON, ctype and zlib for both web and command-line PHP. Windows only prepares files. No local PHP or Node.js installation is needed.
@@ -112,6 +120,8 @@ The lowest successful score wins. Solo solves count. A tie for the lowest succes
 
 ## Upgrades
 
+**Adding automatic cleanup to the previous multiplayer release?** Replace only the private [wordlebot/cron.php](wordlebot/cron.php). Keep your live configuration, state, seed, backups and schedule.
+
 Already running the multiplayer version? The Windows wizard is for new installations. Keep your configuration, seed and state. For the latest calendar rendering, replace private scorecard.php. For automatic names, update private cron.php and public index.php together and use an empty names array only if the state already contains player labels.
 
 ### Upgrading from the two-player recap dashboard
@@ -130,7 +140,7 @@ The monthly report starts with the month of installation. It goes out at or afte
 
 ## Upgrade from daily posts
 
-Grant Attach Files and Pin Messages in the Wordle channel. Upload private wordlebot/multiplayer.php, wordlebot/reports.php and wordlebot/scorecard.php first, public_html/wordlebot/index.php next, then private core.php and cron.php together. Keep all existing config, seed, backups and state. The private /wordlescore becomes /wordlescorep and the public /wordleboard becomes /wordlescore over two minute jobs with a third run to verify the new public command. The first run creates the dashboard. No earlier posts or on-demand copies are deleted.
+Grant Attach Files and Pin Messages in the Wordle channel. Upload private wordlebot/multiplayer.php, wordlebot/reports.php and wordlebot/scorecard.php first, public_html/wordlebot/index.php next, then private core.php and cron.php together. Keep all existing config, seed, backups and state. The private /wordlescore becomes /wordlescorep and the public /wordleboard becomes /wordlescore over two minute jobs with a third run to verify the new public command. The first run creates the dashboard. Earlier daily posts and on-demand copies stay in the channel. Only older live dashboards qualify for [automatic cleanup](#automatic-dashboard-cleanup).
 
 When the latest recorded recap is newer than the dashboard, the next check replaces the board once, even after downtime. If pinning is denied, the bot keeps the previous dashboard and retries the pin every five minutes. The generated image uses built-in text masks. build-card.py is only for maintainers regenerating them with Pillow and Windows fonts. Unsupported names fall back to a text embed.
 
