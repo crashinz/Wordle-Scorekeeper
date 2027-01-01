@@ -245,3 +245,46 @@ checkScore(count($reset['games'])===1&&!isset($reset['backfill']));
 $scanSeed['start']['history']=false;
 checkScore(!isset(initializeBoard($scanSeed,fn()=>$startMessage,'test')['backfill']));
 echo "Automatic history, restart, missing puzzles, reset boundary and opt-out passed.\n";
+
+// Recover after a folder restore with no record of previously posted boards.
+$live=['author'=>['id'=>'me'],'type'=>0,'channel_id'=>'c','components'=>scoreButtons('live')];
+$keeper=['id'=>'500']+$live;
+$stale=['id'=>'410']+$live;
+$exceptions=[
+    ['id'=>'401','components'=>scoreButtons('copy')]+$live,
+    ['id'=>'402','author'=>['id'=>'other']]+$live,
+    ['id'=>'403','interaction_metadata'=>[]]+$live,
+    ['id'=>'404','channel_id'=>'other']+$live,
+    ['id'=>'405','components'=>[]]+$live,
+    ['id'=>'406','webhook_id'=>'wh']+$live,
+];
+$pinItems=fn($rows)=>array_map(fn($m)=>['message'=>$m,'pinned_at'=>'2026-12-31T23:43:02Z'],$rows);
+$pages=[$pinItems([$keeper,...$exceptions]),$pinItems([$stale])];
+$deleted=[];$reads=0;
+$auditApi=function($method,$path)use(&$pages,&$deleted,&$reads){
+    if($method==='DELETE'){$deleted[]=$path;return [];}
+    checkScore($method==='GET'&&str_contains($path,'/messages/pins?'));
+    $reads++;
+    $i=(int)str_contains($path,'&before=');
+    return ['items'=>$pages[$i],'has_more'=>!$i&&isset($pages[1])];
+};
+$audit=['dashboard'=>['id'=>'500','pinned'=>true]];
+$clean=function($recent=[])use(&$audit,$auditApi,$base,$save,$cfg,$time){
+    cleanOldDashboards($audit,$auditApi,$base,$save,$cfg,$time,$recent);
+};
+$clean([['id'=>'411']+$live,$stale,...$exceptions]);
+checkScore($deleted===[$base.'/411',$base.'/410']&&$reads===2);
+$clean();
+checkScore($reads===2);
+unset($audit['dashboard']['auditAfter']);
+$deleted=[];
+$clean([['id'=>'501']+$live]);
+checkScore(!$deleted);
+$pages=[$pinItems([$stale])];
+$clean();
+checkScore(!$deleted);
+$audit['dashboard']['pinned']=false;
+$before=$reads;
+$clean();
+checkScore(!$deleted&&$before===$reads);
+echo "Restored dashboard cleanup, pagination, pin verification and copy protection passed.\n";

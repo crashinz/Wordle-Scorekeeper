@@ -151,11 +151,20 @@ function importOlderResults(&$s,$api,$base,$save){
     $save($s);
     return true;
 }
+// Only scheduled dashboards have the live buttons. Slash-command copies use score:copy.
+function liveDashboard($m,$cfg){
+    return ($m['author']['id']??null)===$cfg['app']
+        &&($m['channel_id']??null)===$cfg['channel']&&($m['type']??null)===0
+        &&!isset($m['interaction_metadata'])&&!isset($m['interaction'])&&!isset($m['webhook_id'])
+        &&($m['components'][0]['components'][0]['custom_id']??'')==='score:live:stats'
+        &&ctype_digit((string)($m['id']??''));
+}
 function syncGames(&$s,$api,$base,$save,$cfg){
     // Read from the latest message backwards. Stop at the last committed cursor.
     $cursor=$s['cursor'];$messages=[];$before='';
     do{
         $page=$api('GET',$base.'?limit=100'.($before?'&before='.$before:''));
+        if($before==='')$recent=array_filter($page,fn($m)=>empty($m['pinned'])&&liveDashboard($m,$cfg));
         $done=count($page)<100;
         foreach($page as $m){
             $before=$m['id'];
@@ -179,6 +188,43 @@ function syncGames(&$s,$api,$base,$save,$cfg){
     }
     if($old!==array_key_last($s['games'])||!isset($s['gaps']))trackNewResults($s,$old,$cfg);
     if($messages||!empty($s['notices']))$save($s);
+    return $recent;
+}
+
+// Lost state can leave older dashboards outside the saved cursor or on another pin page.
+function cleanOldDashboards(&$s,$api,$base,$save,$cfg,$time,$recent){
+    $board=$s['dashboard']??[];
+    $keep=$board['id']??'';
+    if(!$keep||empty($board['pinned'])||isset($s['posting'])||($board['auditAfter']??0)>$time)return;
+    $verified=false;$before='';$candidates=$recent;
+    do{
+        $page=$api('GET',$base.'/pins?limit=50'.($before?'&before='.rawurlencode($before):''));
+        if(!isset($page['items'],$page['has_more']))return;
+        $previous=$before;
+        foreach($page['items'] as $pin){
+            $before=$pin['pinned_at']??'';
+            $m=$pin['message']??[];
+            if(!liveDashboard($m,$cfg))continue;
+            if($m['id']===$keep)$verified=true;
+            $candidates[]=$m;
+        }
+        if($page['has_more']&&(!$before||$before===$previous))return;
+    }while($page['has_more']);
+    // Fail closed if Discord hasn't confirmed the current pin. Never delete a newer board.
+    if(!$verified)return;
+    $older=[];
+    foreach($candidates as $m){
+        if(!liveDashboard($m,$cfg))continue;
+        if((int)$m['id']>(int)$keep)return;
+        if((int)$m['id']<(int)$keep)$older[$m['id']]=true;
+    }
+    // Bound each pass. Re-scan next minute if more remain or a request fails.
+    foreach(array_slice(array_keys($older),0,3) as $id){
+        try{$api('DELETE',$base.'/'.$id);}
+        catch(Exception $e){if($e->getCode()!==10008)throw $e;}
+    }
+    $s['dashboard']['auditAfter']=$time+(count($older)>3?60:21600);
+    $save($s);
 }
 function adoptBoard(&$s,$id,$version,$date){
     $old=$s['dashboard']['id']??($s['dashboard']['old']??null);
@@ -281,11 +327,12 @@ function runScorekeeper(){
                 $s['commands']=$hash;$save($s);
             }else echo "Registering commands in stages. ";
         }
-        syncGames($s,$api,$base,$save,$cfg);
+        $recent=syncGames($s,$api,$base,$save,$cfg);
         queueChampions($s,time(),$cfg);
         $save($s);
         deliverNotices($s,$api,$base,$save);
         dashboardTick($s,$api,$base,$save,$cfg,time());
+        cleanOldDashboards($s,$api,$base,$save,$cfg,time(),$recent);
         $backup=__DIR__.'/backups';
         if(!is_dir($backup))mkdir($backup,0700);
         $daily=$backup.'/'.gmdate('Y-m-d').'.json';
